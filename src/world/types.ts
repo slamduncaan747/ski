@@ -1,0 +1,154 @@
+// Pure data types describing a course. Nothing here touches three.js or the DOM,
+// so courses can be built and simulated headlessly (tests, calibration bots).
+
+/** World coordinates: x across the valley, y up, z downhill. `lx` is a lateral offset from the run's centreline. */
+
+export type Surface = 'piste' | 'powder' | 'ice';
+
+export interface Theme {
+  label: string;
+  skyTop: number;
+  skyMid: number;
+  skyHorizon: number;
+  sunColor: number;
+  /** Direction *towards* the sun. */
+  sunDir: [number, number, number];
+  fog: number;
+  fogNear: number;
+  fogFar: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  sunIntensity: number;
+  /** Snow colours baked into terrain vertex colours. */
+  snowLit: number;
+  snowShade: number;
+  snowWarm: number;
+  rock: [number, number];
+  pine: [number, number];
+  /** 0..1 amount of falling snow. */
+  snowfall: number;
+  /** 0..1 how much lamps/windows glow (dusk courses). */
+  glow: number;
+  /** Background mountain tint. */
+  peaks: [number, number, number];
+  music: { root: number; scale: number[]; bpm: number };
+}
+
+export type TerrainFeature =
+  /** Half-pipe trench running downhill. */
+  | { kind: 'gully'; lx: number; z0: number; z1: number; w: number; d: number }
+  /** A raised shelf that ends in a sharp drop at `z`, between lx0..lx1. */
+  | { kind: 'cliff'; z: number; lx0: number; lx1: number; drop: number; run?: number }
+  /** Rhythmic bumps across the piste. */
+  | { kind: 'rollers'; z0: number; z1: number; spacing: number; amp: number; halfW: number }
+  /** Gaussian hill: hips, spines and natural kickers. */
+  | { kind: 'mound'; lx: number; z: number; r: number; h: number; rz?: number }
+  /** Frozen lake: flattened and icy. */
+  | { kind: 'lake'; lx: number; z: number; r: number }
+  /** Flat building pad. */
+  | { kind: 'pad'; lx: number; z: number; r: number; edge: number };
+
+export interface KickerDef { lx: number; z: number; h: number; hw?: number; len?: number }
+export interface RailDef { lx: number; z: number; len: number; h: number; kind: 'rail' | 'box' | 'log' }
+
+export type PropDef =
+  | { kind: 'hut'; lx: number; z: number; s?: number; ry?: number; roof?: number; sign?: string }
+  | { kind: 'bunting'; z: number; span?: number; h?: number }
+  | { kind: 'lanterns'; z0: number; z1: number; every: number; lx: number }
+  | { kind: 'sign'; lx: number; z: number; text: string; bg: string; fg?: string; w?: number; h?: number; ry?: number }
+  | { kind: 'arch'; z: number; text: string; color: string; span?: number }
+  | { kind: 'penguins'; lx: number; z: number; r: number; n: number }
+  | { kind: 'crowd'; z0: number; n: number }
+  | { kind: 'bridge'; lx: number; z: number; len: number; h: number; text?: string }
+  | { kind: 'snowman'; lx: number; z: number }
+  | { kind: 'chairlift'; lx: number; z0: number; z1: number };
+
+/** A trick "gap": take off inside `from`, land inside `to` (or just pass through `to` for kind 'pass'). */
+export interface GapDef {
+  id: string;
+  name: string;
+  pts: number;
+  kind: 'air' | 'pass';
+  /** Minimum hang time for air gaps. */
+  minAir?: number;
+  from?: { z0: number; z1: number; lx0: number; lx1: number };
+  to: { z0: number; z1: number; lx0: number; lx1: number };
+}
+
+/** Where collectibles go. Lines are interpolated; arcs follow a jump trajectory. */
+export type PickupSpec =
+  | { kind: 'line'; lx0: number; z0: number; lx1: number; z1: number; n: number; h?: number }
+  | { kind: 'arc'; lx: number; z0: number; z1: number; n: number; peak: number; base?: 'lip' | 'ground' }
+  | { kind: 'point'; lx: number; z: number; h?: number }
+  | { kind: 'rails' };
+
+export interface RivalDef {
+  name: string;
+  jacket: number;
+  hat: string;
+  /** 0..1, how close to a perfect line/tuck. */
+  skill: number;
+  /** Top-speed multiplier. */
+  pace: number;
+  /** Lateral line preference. */
+  line: number;
+  yeti?: boolean;
+}
+
+export type EventKind = 'tutorial' | 'race' | 'rivals' | 'slalom' | 'trick' | 'collect' | 'avalanche';
+
+export interface EventDef {
+  id: string;
+  kind: EventKind;
+  name: string;
+  blurb: string;
+  /**
+   * Star thresholds, worst to best.
+   *  race / slalom: seconds (lower is better)
+   *  trick: points; collect: tokens; tutorial: goals hit; rivals: finishing place (3, 2, 1)
+   *  avalanche: metres of lead at the finish (0 means "just survive")
+   */
+  stars: [number, number, number];
+  rivals?: RivalDef[];
+  slalom?: { z0: number; z1: number; spacing: number; amp: number; width?: number; penalty?: number };
+  pickups?: PickupSpec[];
+  avalanche?: { pace: number; head: number };
+  ghost?: boolean;
+}
+
+export interface CourseDef {
+  id: string;
+  name: string;
+  tagline: string;
+  /** Stars needed to unlock. */
+  unlock: number;
+  seed: number;
+  theme: Theme;
+  /** z of the finish line. Start gate is at z = 0. */
+  length: number;
+  /** Centreline: x = sum(a * sin(z * f + p)). */
+  center: [number, number, number][];
+  /** Gradient profile: [z, drop per metre]; smoothly blended. */
+  slopes: [number, number][];
+  /** Piste marker pole colour (blue / red / black run grading). */
+  marker: number;
+  /** Half-width of the groomed piste. */
+  pisteW: number;
+  /** Valley walls: half-width, wobble amplitude, wobble frequency. */
+  wall: { w: number; amp: number; freq: number };
+  /** Natural bumpiness (metres). */
+  bumps: number;
+  features: TerrainFeature[];
+  kickers: KickerDef[];
+  rails: RailDef[];
+  trees: { density: number; islands: [number, number, number][]; startZ?: number; glade?: number };
+  rocks: [number, number, number][];
+  props: PropDef[];
+  gaps: GapDef[];
+  /** Free-ride snowflakes (1 coin each). */
+  flakes: PickupSpec[];
+  /** Hidden golden goggles. */
+  secret: { lx: number; z: number };
+  events: EventDef[];
+}

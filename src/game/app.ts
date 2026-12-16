@@ -1,0 +1,588 @@
+import * as THREE from 'three';
+import { AudioEngine } from '../audio/audio';
+import { clamp, damp, lerp, wrapAngle } from '../core/math';
+import { CameraRig, type CamTarget } from '../render/camera';
+import { CourseView } from '../render/courseView';
+import { AvalancheView, GateView, PickupView, Puffs, Tracks, Weather } from '../render/fx';
+import { Gfx, type Quality } from '../render/gfx';
+import { disposeTree, nameTag } from '../render/materials';
+import { SkierRig, YetiRig, type PoseState, type RigOpts } from '../render/rig';
+import { Bot } from '../sim/bot';
+import { NO_INPUT, Skier, type SkierInput } from '../sim/skier';
+import { hex } from '../ui/format';
+import { Hud } from '../ui/hud';
+import { Menus, type MenuHost } from '../ui/menus';
+import { COURSES } from '../world/courses';
+import type { CourseDef, EventDef } from '../world/types';
+import { World } from '../world/world';
+import { JACKETS, skiById } from './gear';
+import { Input, type Action } from './input';
+import { applyResult, nextEvent } from './progress';
+import { Run, type RunEvent, type SfxName } from './run';
+import { decodeGhost, defaultSave, GHOST_FIELDS, GHOST_HZ, loadSave, writeSave, type SaveData } from './save';
+
+const STEP = 1 / 60;
+type Mode = 'boot' | 'menu' | 'play' | 'paused' | 'results';
+interface Snap { x: number; y: number; z: number; heading: number; airSpin: number; airPitch: number; lean: number }
+interface Actor { rig: SkierRig | YetiRig; tag: THREE.Sprite | null; grab: number; spray: number }
+interface Attract { skier: Skier; bot: Bot; actor: Actor; prev: Snap; frozen: boolean; slowT: number }
+
+const snapOf = (s: Skier): Snap => ({ x: s.x, y: s.y, z: s.z, heading: s.heading, airSpin: s.airSpin, airPitch: s.airPitch, lean: s.lean });
+const store = (() => { try { return window.localStorage; } catch { return null; } })();
+
+/**
+ * Owns the frame loop and every long-lived system. Moves between menus (with a bot skiing
+ * behind them), runs, pause and results; turns Run events into sound, particles and HUD.
+ */
+export class App implements MenuHost {
+  readonly gfx: Gfx;
+  readonly audio = new AudioEngine();
+  readonly input: Input;
+  readonly cam: CameraRig;
+  readonly puffs: Puffs;
+  readonly tracks: Tracks;
+  readonly weather: Weather;
+  readonly hud = new Hud();
+  readonly menus: Menus;
+  save: SaveData;
+  mode: Mode = 'boot';
+  world: World | null = null;
+  course: CourseDef | null = null;
+  view: CourseView | null = null;
+  run: Run | null = null;
+  /** Debug/e2e: let a bot drive the player. */
+  autopilotOn = false;
+  /** Debug/e2e: simulation speed multiplier. */
+  timeScale = 1;
+  private autopilot: Bot | null = null;
+  private lastEvent: EventDef | null = null;
+  private worlds = new Map<string, World>();
+  private actors: Actor[] = [];
+  private ghost: SkierRig | null = null;
+  private runViews: { dispose(): void; update?(t: number): void }[] = [];
+  private avalanche: AvalancheView | null = null;
+  private attract: Attract | null = null;
+  private acc = 0;
+  private last = performance.now();
+  private t = 0;
+  private orbiting = false;
+  private ghostI = 0;
+  private smokeAcc = 0;
+  private fpsEl = document.getElementById('fps')!;
+  private fps = { t: 0, n: 0, v: 60, show: false, debug: false };
+  private pose: PoseState = {
+    x: 0, y: 0, z: 0, heading: 0, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0, lean: 0, tuck: 0,
+    grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0,
+  };
+  private target: CamTarget = { x: 0, y: 0, z: 0, vx: 0, vz: 0, airborne: false, flow: false };
+  private ground = (x: number, z: number): number => this.world!.heightAt(x, z);
+  private loading = document.getElementById('loading')!;
+
+  constructor(root: HTMLElement) {
+    this.save = loadSave(store);
+    this.gfx = new Gfx(root);
+    this.cam = new CameraRig(this.gfx.camera);
+    const sc = this.gfx.scene;
+    this.puffs = new Puffs(sc);
+    this.tracks = new Tracks(sc);
+    this.weather = new Weather(sc);
+    this.input = new Input(this.gfx.renderer.domElement, document.getElementById('touch')!);
+    this.input.onAny = () => this.audio.init();
+    addEventListener('pointerdown', () => this.audio.init(), { capture: true });
+    this.menus = new Menus(this);
+    document.getElementById('pauseBtn')!.onclick = () => this.pause();
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.mode === 'play') this.pause(); });
+    this.applySettings();
+    if (/debug/.test(location.hash)) { this.fps.debug = true; (window as unknown as { __app: App }).__app = this; }
+  }
+
+  async boot(): Promise<void> {
+    await document.fonts?.load('40px Anton').catch(() => undefined);
+    const c = COURSES.find(k => k.id === this.save.lastCourse) ?? COURSES[0];
+    await this.loadCourse(c);
+    this.toMenus();
+    this.menus.showTitle();
+    requestAnimationFrame(this.frame);
+  }
+
+  // ---------- MenuHost ----------
+  persist(): void { writeSave(store, this.save); }
+  click(): void { this.audio.init(); this.audio.ui(); }
+
+  applySettings(): void {
+    const S = this.save.settings, A = this.audio;
+    A.mix = { master: S.master, music: S.music, sfx: S.sfx }; A.applyMix();
+    if (this.gfx.quality !== S.quality) this.gfx.setQuality(S.quality as Quality);
+    this.cam.style = S.cam;
+    this.fps.show = S.fps || this.fps.debug;
+    this.fpsEl.classList.toggle('hidden', !this.fps.show);
+    if (this.course) this.weather.density = this.course.theme.snowfall * (S.quality === 'low' ? 0.4 : 1);
+  }
+
+  resetProgress(): void {
+    const settings = this.save.settings;
+    this.save = { ...defaultSave(), settings };
+    this.persist();
+    this.dress();
+  }
+
+  play(courseId: string, eventId: string | null): void {
+    const course = COURSES.find(c => c.id === courseId) ?? COURSES[0];
+    const ev = eventId ? course.events.find(e => e.id === eventId) ?? null : null;
+    this.menus.hide();
+    this.audio.init();
+    this.save.lastCourse = course.id;
+    if (ev?.kind === 'tutorial') this.save.seenIntro = true;
+    this.persist();
+    void this.loadCourse(course).then(() => this.beginRun(ev));
+  }
+
+  restart(): void {
+    if (!this.world || this.mode === 'boot' || this.mode === 'menu') return;
+    this.menus.hide();
+    this.beginRun(this.lastEvent);
+  }
+
+  next(): void {
+    const ev = this.lastEvent, n = ev ? nextEvent(this.save, ev.id) : null;
+    if (n) this.play(n.course.id, n.event.id); else this.quit();
+  }
+
+  quit(): void {
+    this.toMenus();
+    this.menus.showMap();
+  }
+
+  pause(): void {
+    if (this.mode !== 'play') return;
+    this.mode = 'paused';
+    this.audio.setLive(false);
+    this.input.clear();
+    this.menus.openPause();
+  }
+
+  resume(): void {
+    if (this.mode !== 'paused') return;
+    this.menus.closePanel();
+    this.mode = 'play'; this.acc = 0;
+    this.audio.setLive(true);
+  }
+
+  gearPreview(on: boolean): void {
+    const a = this.attract;
+    if (!a || !this.world) return;
+    a.frozen = on;
+    if (on) {
+      const T = this.world.terrain, z = 2;
+      a.skier.reset(T.cx(z), z, T.fallYaw(z)); a.prev = snapOf(a.skier);
+      this.cam.snap(); this.cam.startOrbit();
+    } else { this.cam.mode = 'chase'; this.cam.snap(); }
+  }
+
+  /** Re-dress the player (and the menu skier) after a gear change. */
+  dress(): void {
+    const a = this.attract;
+    if (a) { this.dropActor(a.actor); a.actor = this.makeActor(this.look()); a.skier.stats = skiById(this.save.gear.ski); }
+  }
+
+  // ---------- Course / run lifecycle ----------
+  private look(): RigOpts {
+    const g = this.save.gear;
+    return { jacket: JACKETS[g.jacket] ?? JACKETS[0], hat: g.hat, ski: skiById(g.ski).color };
+  }
+
+  private async loadCourse(c: CourseDef): Promise<void> {
+    if (this.world && this.course?.id === c.id) return;
+    this.loading.classList.remove('hidden');
+    await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 30)));
+    this.endRun(); this.stopAttract();
+    this.view?.dispose();
+    let w = this.worlds.get(c.id);
+    if (!w) { w = new World(c); this.worlds.set(c.id, w); }
+    this.world = w; this.course = c;
+    this.view = new CourseView(w, this.gfx.scene);
+    this.gfx.applyTheme(c.theme);
+    this.audio.setTheme(c.theme);
+    this.applySettings();
+    this.tracks.clear(); this.puffs.clear();
+    const T = w.terrain;
+    this.gfx.camera.position.set(T.cx(-8), T.heightAt(T.cx(-8), -8) + 4, -8);
+    this.gfx.camera.lookAt(T.cx(10), T.heightAt(T.cx(10), 10), 10);
+    this.gfx.renderer.compile(this.gfx.scene, this.gfx.camera);
+    this.loading.classList.add('hidden');
+  }
+
+  private makeActor(o: RigOpts | 'yeti', tag?: { name: string; color: number }): Actor {
+    const rig = o === 'yeti' ? new YetiRig() : new SkierRig(o);
+    this.gfx.scene.add(rig.root, rig.shadow);
+    let sprite: THREE.Sprite | null = null;
+    if (tag) { sprite = nameTag(tag.name, hex(tag.color === 0xf6f8ff ? 0x7fb3e6 : tag.color)); this.gfx.scene.add(sprite); }
+    return { rig, tag: sprite, grab: 0, spray: 0 };
+  }
+
+  private dropActor(a: Actor): void {
+    a.rig.root.removeFromParent(); a.rig.shadow.removeFromParent();
+    disposeTree(a.rig.root); disposeTree(a.rig.shadow);
+    if (a.tag) { a.tag.removeFromParent(); a.tag.material.map?.dispose(); a.tag.material.dispose(); }
+  }
+
+  private beginRun(ev: EventDef | null): void {
+    const w = this.world!, s = this.save, sc = this.gfx.scene;
+    this.endRun(); this.stopAttract();
+    this.lastEvent = ev;
+    const ghostStr = ev?.ghost ? s.ghosts[ev.id] : undefined;
+    const run = this.run = new Run(w, ev, {
+      stats: skiById(s.gear.ski), ghost: ghostStr ? decodeGhost(ghostStr) : null,
+      flakesTaken: new Set(s.flakes), secretFound: s.secrets.includes(w.def.id),
+    });
+    const colors: number[] = [];
+    for (const r of run.racers) {
+      if (!r.def) { this.actors.push(this.makeActor(this.look())); colors.push(JACKETS[s.gear.jacket] ?? JACKETS[0]); continue; }
+      this.actors.push(this.makeActor(r.def.yeti ? 'yeti' : { jacket: r.def.jacket, hat: r.def.hat }, { name: r.name, color: r.def.jacket }));
+      colors.push(r.def.yeti ? 0x7fb3e6 : r.def.jacket);
+    }
+    if (run.ghostData) { this.ghost = new SkierRig({ ...this.look(), ghost: true }); sc.add(this.ghost.root); }
+    if (run.gates.length) this.runViews.push(new GateView(run.gates, w, sc));
+    if (run.tokens.length) this.runViews.push(new PickupView(run.tokens, 'token', sc));
+    if (run.flakes.length) this.runViews.push(new PickupView(run.flakes, 'flake', sc));
+    if (run.kind === 'avalanche') this.avalanche = new AvalancheView(w, sc);
+    this.autopilot = this.autopilotOn ? new Bot(w, { skill: 0.92, line: 0, tricks: true, seed: 9, gates: run.gates, pickups: run.tokens.length ? run.tokens : undefined }) : null;
+    this.hud.setup(run, colors);
+    this.hud.show(true);
+    this.tracks.clear(); this.puffs.clear();
+    this.acc = 0; this.orbiting = false; this.ghostI = 0;
+    this.cam.style = s.settings.cam; this.cam.mode = 'chase'; this.cam.shake = 0; this.cam.snap();
+    if (run.state === 'countdown') this.cam.startIntro();
+    this.mode = 'play';
+    this.audio.setTheme(w.def.theme); this.audio.setLive(true);
+  }
+
+  private endRun(): void {
+    for (const a of this.actors) this.dropActor(a);
+    this.actors = [];
+    if (this.ghost) { this.ghost.root.removeFromParent(); disposeTree(this.ghost.root); this.ghost = null; }
+    for (const v of this.runViews) v.dispose();
+    this.runViews = [];
+    this.avalanche?.dispose(); this.avalanche = null;
+    this.run = null; this.autopilot = null;
+    this.hud.show(false); this.hud.clearBanner();
+    this.audio.setLive(false);
+  }
+
+  private toMenus(): void {
+    this.endRun();
+    this.mode = 'menu';
+    this.startAttract();
+  }
+
+  private startAttract(): void {
+    if (this.attract || !this.world) return;
+    const w = this.world, skier = new Skier(w, skiById(this.save.gear.ski));
+    const bot = new Bot(w, { skill: 0.88, line: 0.2, tricks: true, seed: Math.floor(Math.random() * 1000) });
+    this.attract = { skier, bot, actor: this.makeActor(this.look()), prev: snapOf(skier), frozen: false, slowT: 0 };
+    this.resetAttract();
+    this.tracks.clear();
+    this.cam.mode = 'chase'; this.cam.style = 'chase'; this.cam.snap();
+  }
+
+  private resetAttract(): void {
+    const a = this.attract!, T = this.world!.terrain, z = 6;
+    a.skier.reset(T.cx(z) + 4, z, T.fallYaw(z), 9);
+    a.prev = snapOf(a.skier); a.slowT = 0;
+    this.cam.snap();
+  }
+
+  private stopAttract(): void {
+    if (!this.attract) return;
+    this.dropActor(this.attract.actor);
+    this.attract = null;
+  }
+
+  private showResults(): void {
+    const run = this.run!, r = run.result!;
+    this.mode = 'results';
+    const reward = applyResult(this.save, run.course, run.event, r);
+    this.persist();
+    const n = run.event ? nextEvent(this.save, run.event.id) : null;
+    this.hud.show(false); this.hud.clearBanner();
+    this.audio.setLive(false);
+    this.menus.showResults(r, reward, run.event, run.course, !!n, i => this.audio.star(i));
+  }
+
+  // ---------- Input ----------
+  private onAction(a: Action): void {
+    if (a === 'debug') {
+      this.fps.debug = !this.fps.debug; this.fps.show = this.fps.debug || this.save.settings.fps;
+      this.fpsEl.classList.toggle('hidden', !this.fps.show);
+      return;
+    }
+    const M = this.menus;
+    if (this.mode === 'play') {
+      if (a === 'pause' || a === 'back') this.pause();
+      else if (a === 'restart') this.restart();
+      else if (a === 'reset') this.run?.respawn();
+      else if (a === 'cam') {
+        const S = this.save.settings; S.cam = S.cam === 'chase' ? 'high' : 'chase';
+        this.cam.style = S.cam; this.persist();
+        this.hud.callout(S.cam === 'chase' ? 'Chase cam' : 'High cam', 'info');
+      }
+      return;
+    }
+    if (this.mode === 'paused') {
+      if (a === 'pause' || a === 'back') { if (!M.back()) this.resume(); }
+      else if (a === 'restart' && M.panelKind === 'pause') this.restart();
+      else if (a === 'confirm') M.confirm();
+      else if (a === 'prev' || a === 'next') M.nav(a === 'next' ? 1 : -1);
+      return;
+    }
+    if (this.mode === 'menu' || this.mode === 'results') {
+      if (a === 'pause' || a === 'back') M.back();
+      else if (a === 'confirm') M.confirm();
+      else if (a === 'prev' || a === 'next') M.nav(a === 'next' ? 1 : -1);
+      else if (a === 'restart' && this.mode === 'results' && !M.panelOpen) this.restart();
+    }
+  }
+
+  // ---------- Frame loop ----------
+  private frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+    this.tickFps(dt);
+    const inp = this.input.poll();
+    for (const a of this.input.takeActions()) this.onAction(a);
+    if (!this.world || !this.view) return;
+    const wdt = this.mode === 'paused' ? 0 : dt;
+    this.t += wdt;
+    if (this.run && (this.mode === 'play' || this.mode === 'results')) this.stepRun(dt, inp);
+    else if (this.attract && this.mode === 'menu') this.stepAttract(dt);
+
+    if (this.run) this.drawRun(wdt);
+    else if (this.attract) this.drawAttract(wdt);
+    this.cam.update(Math.max(wdt, 1e-4), this.target, this.world);
+    const tg = this.target;
+    this.gfx.placeSun(tg.x, tg.y, tg.z);
+    this.view.update(this.t, wdt, tg.z, this.run?.penguins);
+    this.view.goggles.visible = this.run ? this.run.secretVisible : !this.save.secrets.includes(this.world.def.id);
+    this.smoke(wdt, tg.z);
+    this.puffs.update(wdt);
+    const C = this.gfx.camera.position;
+    this.weather.update(wdt, this.t, C.x, C.y, C.z, tg.vx, tg.vz, this.ground);
+    this.gfx.render();
+  };
+
+  private stepRun(dt: number, inp: SkierInput): void {
+    const run = this.run!, max = 8 * this.timeScale;
+    this.acc += dt * this.timeScale;
+    let n = 0;
+    while (this.acc >= STEP && n < max) {
+      const i = this.autopilot && !run.done ? this.autopilot.think(run.player, STEP) : this.mode === 'play' ? inp : NO_INPUT;
+      run.tick(STEP, i);
+      for (const e of run.events) this.onRunEvent(e);
+      run.events.length = 0;
+      this.acc -= STEP; n++;
+    }
+    if (n >= max) this.acc = 0;
+    if (run.done && this.mode === 'play') {
+      if (!this.orbiting && run.finishT > 0.8) { this.orbiting = true; this.cam.startOrbit(); }
+      if (run.finishT > (run.state === 'failed' ? 2.4 : 2.8)) this.showResults();
+    }
+  }
+
+  private stepAttract(dt: number): void {
+    const a = this.attract!, L = this.world!.def.length;
+    this.acc += dt;
+    let n = 0;
+    while (this.acc >= STEP && n < 8) {
+      a.prev = snapOf(a.skier);
+      a.skier.locked = a.frozen;
+      a.skier.tick(STEP, a.frozen ? NO_INPUT : a.bot.think(a.skier, STEP));
+      for (const e of a.skier.events) if (e.t === 'land') { a.actor.rig.kick(Math.min(1, e.impact * 0.04)); this.landPuff(a.skier.x, a.skier.y, a.skier.z, e.impact); }
+      a.skier.events.length = 0;
+      this.acc -= STEP; n++;
+    }
+    if (n === 8) this.acc = 0;
+    a.slowT = !a.frozen && a.skier.speed < 2 ? a.slowT + dt : 0;
+    if (!a.frozen && (a.skier.z > L - 20 || a.slowT > 3)) this.resetAttract();
+  }
+
+  // ---------- Drawing ----------
+  private poseOf(s: Skier, p: Snap, k: number, act: Actor, dt: number): PoseState {
+    const P = this.pose;
+    if (Math.hypot(s.x - p.x, s.z - p.z) > 6) k = 1;
+    act.grab += ((s.grabType ? 1 : 0) - act.grab) * damp(14, dt);
+    P.x = lerp(p.x, s.x, k); P.y = lerp(p.y, s.y, k); P.z = lerp(p.z, s.z, k);
+    P.heading = p.heading + wrapAngle(s.heading - p.heading) * k;
+    P.airSpin = Math.abs(s.airSpin - p.airSpin) > 1.2 ? s.airSpin : lerp(p.airSpin, s.airSpin, k);
+    P.airPitch = Math.abs(s.airPitch - p.airPitch) > 1.2 ? s.airPitch : lerp(p.airPitch, s.airPitch, k);
+    P.lean = lerp(p.lean, s.lean, k);
+    P.revert = s.revert; P.tumble = s.tumble; P.crouch = s.crouch; P.tuck = s.tuck;
+    P.grabType = s.grabType; P.grabBlend = act.grab; P.airborne = s.airborne; P.grinding = s.grinding;
+    P.brake = s.brake; P.slide = s.slide; P.vx = s.vx; P.vz = s.vz; P.flowT = s.flowT;
+    return P;
+  }
+
+  private drawSkier(id: number, s: Skier, prev: Snap, act: Actor, dt: number, k: number, mine: boolean): PoseState {
+    const P = this.poseOf(s, prev, k, act, dt);
+    act.rig.pose(P, dt, this.ground);
+    if (dt > 0) {
+      this.tracks.stamp(id, s.x, s.z, s.heading, this.ground, !s.grounded);
+      // Snow spray off the outside edge of the turn.
+      if (s.grounded && s.speed > 3) {
+        const rate = (s.sprayK * 60 + (s.surface === 'powder' ? 30 : 0) + (s.tuck > 0.5 ? 4 : 0)) * (mine ? 1 : 0.5) * (this.gfx.quality === 'low' ? 0.5 : 1);
+        act.spray += rate * dt;
+        const side = -(Math.sign(s.lean) || 1), lx = Math.cos(s.heading), lz = -Math.sin(s.heading), fx = Math.sin(s.heading), fz = Math.cos(s.heading);
+        const col = this.course!.theme.snowLit;
+        while (act.spray >= 1) {
+          act.spray--;
+          const out = 2 + s.sprayK * 4;
+          this.puffs.emit(P.x - fx * 0.5, P.y - 0.1, P.z - fz * 0.5, s.vx * 0.3 + lx * side * out, 1.2 + s.sprayK * 2.4, s.vz * 0.3 + lz * side * out, 1, 0.45 + s.sprayK * 0.45, col, 0.45, 8);
+        }
+      } else act.spray = 0;
+    }
+    return P;
+  }
+
+  private drawRun(dt: number): void {
+    const run = this.run!, k = this.mode === 'paused' ? 1 : this.acc / STEP, p = run.player;
+    let me: PoseState | null = null;
+    run.racers.forEach((r, i) => {
+      const act = this.actors[i];
+      if (!act) return;
+      const P = this.drawSkier(r.id, r.skier, r.prev, act, dt, k, i === 0);
+      if (i === 0) {
+        me = P;
+        const t = this.target;
+        t.x = P.x; t.y = P.y; t.z = P.z; t.vx = p.vx; t.vz = p.vz; t.airborne = p.airborne || !!p.grinding; t.flow = p.flowT > 0;
+      } else if (act.tag) {
+        act.tag.position.set(P.x, P.y + (r.def?.yeti ? 3.7 : 2.6), P.z);
+        act.tag.visible = Math.abs(r.skier.z - p.z) < 70;
+      }
+    });
+    void me;
+    // Ghost of the best run.
+    let ghostZ: number | null = null, split: number | null = null;
+    if (this.ghost) {
+      const g = run.ghostAt(run.time);
+      this.ghost.root.visible = !!g;
+      if (g) {
+        const P = this.pose, gy = this.ground(g[0], g[2]);
+        Object.assign(P, { x: g[0], y: g[1], z: g[2], heading: g[3], airSpin: g[4], airPitch: g[5], lean: g[6], crouch: g[7], revert: 0, tumble: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: g[1] - gy > 0.3, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0 });
+        this.ghost.pose(P, dt, this.ground);
+        this.ghost.root.visible = Math.hypot(g[0] - p.x, g[2] - p.z) > 1.5;
+        ghostZ = g[2];
+        const gt = this.ghostTimeAt(p.z);
+        if (gt !== null && run.time > 1) split = run.time - gt;
+      }
+    }
+    for (const v of this.runViews) v.update?.(this.t);
+    if (this.avalanche && dt > 0) this.avalanche.update(run.avalancheZ, this.t, this.puffs);
+    this.hud.update(run, dt, { split, ghostZ });
+    if (this.mode === 'play') {
+      const lead = p.z - run.avalancheZ;
+      this.audio.bed(clamp(p.speed / 40, 0, 1.3), Math.min(1, Math.abs(p.lean) * 1.2 + (p.slide ? 0.6 : 0)), p.airborne, p.surface, !!p.grinding,
+        run.kind === 'avalanche' ? clamp((70 - lead) / 70, 0, 1) : 0);
+      this.audio.intensity = clamp((p.speed / 45) * 0.5 + (run.combo.active ? 0.25 : 0) + (p.flowT > 0 ? 0.35 : 0) + (run.kind === 'avalanche' ? 0.3 : 0), 0, 1);
+    }
+  }
+
+  private drawAttract(dt: number): void {
+    const a = this.attract!, k = a.frozen ? 1 : this.acc / STEP;
+    const P = this.drawSkier(99, a.skier, a.prev, a.actor, dt, k, true);
+    const t = this.target;
+    t.x = P.x; t.y = P.y; t.z = P.z; t.vx = a.skier.vx; t.vz = a.skier.vz; t.airborne = a.skier.airborne; t.flow = false;
+  }
+
+  /** Race time at which the ghost reached `z` (for the live split). */
+  private ghostTimeAt(z: number): number | null {
+    const g = this.run?.ghostData;
+    if (!g) return null;
+    const F = GHOST_FIELDS, n = g.length / F;
+    if (n < 2 || z < g[2]) return null;
+    while (this.ghostI < n - 2 && g[(this.ghostI + 1) * F + 2] < z) this.ghostI++;
+    while (this.ghostI > 0 && g[this.ghostI * F + 2] > z) this.ghostI--;
+    const z0 = g[this.ghostI * F + 2], z1 = g[(this.ghostI + 1) * F + 2];
+    if (z > z1) return null;
+    return (this.ghostI + clamp((z - z0) / (z1 - z0 || 1), 0, 1)) / GHOST_HZ;
+  }
+
+  private smoke(dt: number, focusZ: number): void {
+    if (!dt || !this.view) return;
+    this.smokeAcc += dt * 3;
+    while (this.smokeAcc >= 1) {
+      this.smokeAcc--;
+      for (const s of this.view.smokers) if (Math.abs(s.z - focusZ) < 220) this.puffs.emit(s.x, s.y - 0.3, s.z, 0.4, 1, 0.15, 1, 1.3, 0xdfe3ec, 2.6, -0.25);
+    }
+  }
+
+  // ---------- Run events → feedback ----------
+  private onRunEvent(e: RunEvent): void {
+    switch (e.k) {
+      case 'callout': this.hud.callout(e.text, e.style, e.big); break;
+      case 'banner': this.hud.showBanner(e.title, e.sub); break;
+      case 'sfx': this.sfx(e.name, e.arg); break;
+      case 'shake': if (this.save.settings.shake) this.cam.shake = Math.max(this.cam.shake, e.a); break;
+      case 'fx': this.fx(e); break;
+    }
+  }
+
+  private sfx(name: SfxName, arg?: number | string | boolean): void {
+    const A = this.audio;
+    switch (name) {
+      case 'pop': A.pop(!!arg); break;
+      case 'land': A.land(String(arg)); break;
+      case 'flake': A.flake(Number(arg) || 0); break;
+      case 'token': A.token(Number(arg) || 0); break;
+      case 'count': A.count(!!arg); break;
+      case 'secret': A.flow(); A.cash(); break;
+      default: A[name](); break;
+    }
+  }
+
+  private landPuff(x: number, y: number, z: number, impact: number): void {
+    const n = 8 + Math.min(16, impact | 0), col = this.course!.theme.snowLit;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2, v = 2.5 + Math.min(5, impact * 0.25);
+      this.puffs.emit(x + Math.cos(a) * 0.5, y, z + Math.sin(a) * 0.5, Math.cos(a) * v, 1.5, Math.sin(a) * v, 1, 0.9 + impact * 0.02, col, 0.7, 6);
+    }
+  }
+
+  private fx(e: Extract<RunEvent, { k: 'fx' }>): void {
+    const P = this.puffs, a0 = this.actors[0];
+    const burst = (n: number, col: number, speed: number, size: number, life: number, grav: number, up = 2) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2, v = speed * (0.5 + Math.random() * 0.5);
+        P.emit(e.x, e.y + 0.6, e.z, Math.cos(a) * v, up + Math.random() * up, Math.sin(a) * v, 1, size, col, life, grav);
+      }
+    };
+    switch (e.type) {
+      case 'land': {
+        const imp = e.a ?? 8;
+        this.landPuff(e.x, e.y, e.z, imp);
+        a0?.rig.kick(Math.min(1, imp * 0.045));
+        this.cam.bump(Math.min(0.35, imp * 0.014));
+        break;
+      }
+      case 'bail': burst(26, this.course!.theme.snowLit, 6, 1.3, 0.9, 6, 3); break;
+      case 'pop': burst(7, this.course!.theme.snowLit, 3, 0.8, 0.5, 6); break;
+      case 'pickup': burst(10, 0x9fe8ff, 3, 0.45, 0.7, -3); break;
+      case 'token': burst(12, 0xffd25a, 3.5, 0.5, 0.7, -3); break;
+      case 'flow': burst(26, 0xb3a6ff, 6, 0.6, 0.8, -1, 1); break;
+      case 'secret': burst(40, 0xffd25a, 6, 0.7, 1.2, -2, 3); break;
+      case 'penguin': burst(10, 0xffffff, 3, 0.6, 0.6, 6); break;
+      case 'respawn': burst(18, 0xffffff, 4, 0.9, 0.7, 4); this.cam.snap(); break;
+    }
+  }
+
+  private tickFps(dt: number): void {
+    if (!this.fps.show) return;
+    const F = this.fps;
+    F.t += dt; F.n++;
+    if (F.t >= 0.5) {
+      F.v = Math.round(F.n / F.t); F.t = 0; F.n = 0;
+      const info = this.gfx.renderer.info.render, p = this.run?.player ?? this.attract?.skier;
+      this.fpsEl.textContent = `${F.v} fps · ${info.calls} draws · ${(info.triangles / 1000).toFixed(0)}k tris`
+        + (this.fps.debug && p ? `\nz ${p.z.toFixed(0)}  lx ${(p.x - this.world!.cx(p.z)).toFixed(1)}  ${(p.speed * 3.6).toFixed(0)} km/h` : '');
+    }
+  }
+}

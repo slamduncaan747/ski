@@ -1,0 +1,229 @@
+import { clamp, fmtInt, fmtTime } from '../core/math';
+import { Combo } from '../game/combo';
+import type { FeedbackStyle, Run } from '../game/run';
+import { FLOW_TIME } from '../sim/skier';
+import { esc, hex, KIND_ICON, KIND_LABEL } from './format';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Writes text only when it changed, so the per-frame HUD update doesn't thrash layout. */
+class Text {
+  private v = '';
+  constructor(readonly el: HTMLElement, private html = false) {}
+  set(v: string): void { if (v !== this.v) { this.v = v; if (this.html) this.el.innerHTML = v; else this.el.textContent = v; } }
+}
+const show = (el: HTMLElement, on: boolean) => el.classList.toggle('hidden', !on);
+
+export interface HudExtras {
+  /** Seconds ahead (negative) or behind (positive) the ghost, if racing one. */
+  split: number | null;
+  ghostZ: number | null;
+}
+
+/** The in-run heads-up display. Pure DOM; reads a Run each frame. */
+export class Hud {
+  readonly root = $('hud');
+  private evName = new Text($('evName'));
+  private metricChip = $('metricChip');
+  private metricIco = new Text($('metricIco'));
+  private metric = new Text($('metric'));
+  private standings = $('standings');
+  private timer = new Text($('timer'));
+  private target = new Text($('target'));
+  private split = $('split');
+  private splitT = new Text(this.split);
+  private combo = $('combo');
+  private comboPts = new Text($('comboPts'));
+  private comboMult = new Text($('comboMult'));
+  private comboList = new Text($('comboList'));
+  private comboBar = $('comboBar');
+  private air = $('airInfo');
+  private airSpin = new Text($('airSpin'));
+  private callouts = $('callout');
+  private coach = $('coach');
+  private coachT = new Text(this.coach, true);
+  private meter = $('meter');
+  private needle = $('needle');
+  private speed = $('speed');
+  private speedV = -1;
+  private flowW = $('flowW');
+  private flowFill = $('flowFill');
+  private track = $('progTrack');
+  private prompt = $('prompt');
+  private promptT = new Text(this.prompt, true);
+  private banner = $('banner');
+  private bannerT = 0;
+  private vig = { danger: $('danger'), speed: $('speedLines'), flow: $('flowGlow') };
+  private marks: HTMLElement[] = [];
+  private ghostMark: HTMLElement | null = null;
+  private fill: HTMLElement | null = null;
+  private aval: HTMLElement | null = null;
+  private rows: HTMLElement[] = [];
+  private lastMult = 0;
+  private standT = 0;
+
+  show(on: boolean): void {
+    show(this.root, on);
+    if (!on) { this.vig.danger.style.opacity = '0'; this.vig.speed.style.opacity = '0'; this.vig.flow.classList.remove('on'); }
+  }
+
+  /** Build per-run widgets (progress markers, standings rows). */
+  setup(run: Run, colors: number[]): void {
+    const ev = run.event;
+    this.evName.set(ev ? `${KIND_ICON[ev.kind]} ${ev.name}` : `${KIND_ICON.freeride} ${run.course.name} · ${KIND_LABEL.freeride}`);
+    this.callouts.innerHTML = '';
+    this.banner.innerHTML = '';
+    show(this.combo, false); show(this.air, false); show(this.meter, false); show(this.coach, false);
+    this.setPrompt(null);
+    this.track.innerHTML = '<span class="flag">🏁</span>';
+    this.fill = this.el('div', 'fill', this.track);
+    this.aval = run.kind === 'avalanche' ? this.el('div', 'aval', this.track) : null;
+    this.ghostMark = run.ghostData ? this.el('div', 'm ghost', this.track) : null;
+    this.marks = run.racers.map((_, i) => {
+      const m = this.el('div', i === 0 ? 'm me' : 'm', this.track);
+      if (i) m.style.background = hex(colors[i] ?? 0xffffff);
+      return m;
+    });
+    this.standings.innerHTML = '';
+    this.rows = [];
+    const racing = run.racers.length > 1;
+    show(this.standings, racing);
+    if (racing) this.rows = run.racers.map((r, i) => {
+      const li = this.el('li', i === 0 ? 'me' : '', this.standings);
+      li.innerHTML = `<span class="pos"></span><span class="dot" style="background:${hex(colors[i] ?? 0xffc23d)}"></span><span>${esc(r.name)}</span><span class="gap"></span>`;
+      return li;
+    });
+    show(this.split, false);
+    this.lastMult = 0;
+  }
+
+  private el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
+    const e = document.createElement(tag); if (cls) e.className = cls; parent.appendChild(e); return e;
+  }
+
+  update(run: Run, dt: number, x: HudExtras): void {
+    const p = run.player, ev = run.event, kind = run.kind, L = run.course.length;
+    // Timer and next target.
+    const time = kind === 'slalom' ? run.raceTime : run.time;
+    this.timer.set(fmtTime(time));
+    let target = '';
+    if (ev && !run.done) {
+      const th = ev.stars;
+      if (kind === 'race' || kind === 'slalom') {
+        for (let i = 2; i >= 0; i--) if (time <= th[i]) { target = `${'★'.repeat(i + 1)} ${fmtTime(th[i])}`; break; }
+        if (!target) target = 'no star';
+      } else if (kind === 'trick') {
+        const sc = run.score + run.combo.total, i = th.findIndex(t => sc < t);
+        target = i < 0 ? '★★★ done!' : `${'★'.repeat(i + 1)} ${fmtInt(th[i])}`;
+      }
+    }
+    this.target.set(target);
+    if (x.split !== null && run.state === 'running') {
+      show(this.split, true);
+      this.splitT.set(`${x.split <= 0 ? '−' : '+'}${Math.abs(x.split).toFixed(1)}`);
+      this.split.className = x.split <= 0 ? 'ahead' : 'behind';
+    } else show(this.split, false);
+
+    // Event metric.
+    let ico = '', val = '';
+    switch (kind) {
+      case 'slalom': ico = '🚩'; val = `${run.gates.filter(g => g.passed).length} / ${run.gates.length}`; break;
+      case 'rivals': { const pl = run.place(); ico = '🏁'; val = `${pl}${pl === 1 ? 'st' : pl === 2 ? 'nd' : pl === 3 ? 'rd' : 'th'} / ${run.racers.length}`; break; }
+      case 'trick': case 'freeride': ico = '✦'; val = fmtInt(run.score); break;
+      case 'collect': ico = '🪙'; val = `${run.tokens.filter(t => t.got).length} / ${run.tokens.length}`; break;
+      case 'avalanche': ico = '⚠'; val = `${Math.max(0, Math.round(p.z - run.avalancheZ))} m`; break;
+      case 'tutorial': ico = '✓'; val = `${run.coach!.goals.filter(g => g.done).length} / 4`; break;
+    }
+    show(this.metricChip, !!val);
+    this.metricIco.set(ico); this.metric.set(val);
+
+    // Combo.
+    const C = run.combo;
+    show(this.combo, C.active);
+    if (C.active) {
+      this.comboPts.set(fmtInt(C.base));
+      this.comboMult.set(`× ${Math.max(1, C.mult)}`);
+      if (C.mult !== this.lastMult) { this.comboMult.el.classList.remove('bump'); void this.comboMult.el.offsetWidth; this.comboMult.el.classList.add('bump'); }
+      this.comboList.set(C.tricks.join(' + '));
+      this.comboBar.style.transform = `scaleX(${clamp(C.timer / Combo.WINDOW, 0, 1)})`;
+    }
+    this.lastMult = C.mult;
+
+    // Air spin readout.
+    const deg = Math.abs(p.airSpin) * 57.2958, spin = Math.floor((deg + 35) / 180) * 180, flips = Math.floor((Math.abs(p.airPitch) + 0.6) / (Math.PI * 2));
+    const inAir = p.airborne && p.airTime > 0.25 && (spin >= 180 || flips > 0 || !!p.grabType);
+    show(this.air, inAir);
+    if (inAir) this.airSpin.set([spin >= 180 ? String(spin) : '', flips ? `${flips > 1 ? flips + 'x ' : ''}FLIP` : '', p.grabType ? 'GRAB' : ''].filter(Boolean).join(' · '));
+
+    // Rail balance.
+    show(this.meter, !!p.grinding);
+    if (p.grinding) this.needle.style.left = `${50 + clamp(p.bal, -1, 1) * 50}%`;
+
+    // Coach.
+    const coachOn = !!run.coachText && !run.done;
+    show(this.coach, coachOn);
+    if (coachOn) {
+      const goals = run.coach!.goals.map(g => `<span class="${g.done ? 'ok' : ''}">${g.done ? '✓' : '○'} ${g.label}</span>`).join('');
+      this.coachT.set(`${run.coachText}<div class="goals">${goals}</div>`);
+    }
+
+    // Speed and flow.
+    const kmh = Math.round(p.speed * 3.6);
+    if (kmh !== this.speedV) { this.speedV = kmh; this.speed.innerHTML = `${kmh}<small>km/h</small>`; }
+    const flowOn = p.flowT > 0;
+    this.flowW.classList.toggle('on', flowOn);
+    this.flowFill.style.transform = `scaleX(${flowOn ? p.flowT / FLOW_TIME : p.flow})`;
+    this.vig.flow.classList.toggle('on', flowOn);
+    this.vig.speed.style.opacity = String(clamp((p.speed - 24) / 18, 0, 0.75) * (p.airborne ? 0.6 : 1));
+
+    // Progress strip.
+    const pc = (z: number) => `${clamp(z / L, 0, 1) * 100}%`;
+    run.racers.forEach((r, i) => { this.marks[i].style.left = pc(r.skier.z); });
+    if (this.fill) this.fill.style.width = pc(p.z);
+    if (this.ghostMark) { show(this.ghostMark, x.ghostZ !== null); if (x.ghostZ !== null) this.ghostMark.style.left = pc(x.ghostZ); }
+    if (this.aval) this.aval.style.width = pc(run.avalancheZ);
+    const lead = p.z - run.avalancheZ;
+    this.vig.danger.style.opacity = kind === 'avalanche' ? String(clamp((50 - lead) / 40, 0, 0.9)) : '0';
+
+    // Standings (rivals), refreshed a few times a second.
+    this.standT -= dt;
+    if (this.rows.length && this.standT <= 0) {
+      this.standT = 0.2;
+      const order = run.standings();
+      order.forEach((r, k) => {
+        const li = this.rows[r.id];
+        li.style.order = String(k);
+        (li.firstElementChild as HTMLElement).textContent = String(k + 1);
+        const gapEl = li.lastElementChild as HTMLElement;
+        li.classList.toggle('done', r.finish !== null);
+        gapEl.textContent = r.finish !== null ? fmtTime(r.finish) : r.id === 0 ? '' : `${r.skier.z > p.z ? '+' : '−'}${Math.abs(Math.round(r.skier.z - p.z))} m`;
+      });
+    }
+
+    // Banner lifetime.
+    if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) this.banner.classList.add('out'); }
+  }
+
+  callout(text: string, style: FeedbackStyle, big = false): void {
+    const d = document.createElement('div');
+    d.className = `co ${style}${big ? ' big' : ''}`;
+    d.textContent = text;
+    this.callouts.appendChild(d);
+    while (this.callouts.children.length > 4) this.callouts.firstElementChild!.remove();
+    setTimeout(() => d.remove(), 1800);
+  }
+
+  showBanner(title: string, sub?: string): void {
+    const short = title.length <= 3;
+    this.banner.classList.remove('out');
+    this.banner.innerHTML = `<div class="b${title === 'GO!' ? ' go' : ''}${title.length > 8 ? ' long' : ''}">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}`;
+    this.bannerT = short ? 0.85 : 2.6;
+  }
+
+  clearBanner(): void { this.banner.innerHTML = ''; this.bannerT = 0; }
+
+  setPrompt(html: string | null): void {
+    show(this.prompt, !!html);
+    if (html) this.promptT.set(html);
+  }
+}

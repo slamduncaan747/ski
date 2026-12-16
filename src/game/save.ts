@@ -1,0 +1,100 @@
+import type { Quality } from '../render/gfx';
+
+export interface Settings {
+  master: number;
+  music: number;
+  sfx: number;
+  cam: 'chase' | 'high';
+  quality: Quality;
+  shake: boolean;
+  fps: boolean;
+}
+
+export interface SaveData {
+  v: 2;
+  coins: number;
+  /** eventId -> stars earned (0..3). */
+  stars: Record<string, number>;
+  /** eventId -> best result in the event's own metric. */
+  best: Record<string, number>;
+  /** eventId -> encoded ghost of the best run (race events). */
+  ghosts: Record<string, string>;
+  flakes: string[];
+  secrets: string[];
+  gaps: string[];
+  gear: { ski: string; hat: string; jacket: number };
+  owned: { skis: string[]; hats: string[] };
+  settings: Settings;
+  stats: { runs: number; tricks: number; bestCombo: number; nearMisses: number; crashes: number; yetiBeaten: boolean };
+  seenIntro: boolean;
+  /** Course shown behind the menus and used by title-screen Free Ride. */
+  lastCourse: string;
+}
+
+export const SAVE_KEY = 'alpine-apex-v2';
+const LEGACY_KEY = 'alpine-apex-slice-v1';
+
+export function defaultSave(): SaveData {
+  return {
+    v: 2, coins: 0, stars: {}, best: {}, ghosts: {}, flakes: [], secrets: [], gaps: [],
+    gear: { ski: 'rental', hat: 'bobble', jacket: 0 },
+    owned: { skis: ['rental'], hats: ['bobble'] },
+    settings: { master: 0.8, music: 0.55, sfx: 0.9, cam: 'chase', quality: 'high', shake: true, fps: false },
+    stats: { runs: 0, tricks: 0, bestCombo: 0, nearMisses: 0, crashes: 0, yetiBeaten: false },
+    seenIntro: false,
+    lastCourse: 'bunny',
+  };
+}
+
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+/** Load progress, migrating the single-file prototype's save (coins, hats, jacket) if that is all there is. */
+export function loadSave(store: Store | null): SaveData {
+  const base = defaultSave();
+  if (!store) return base;
+  try {
+    const raw = store.getItem(SAVE_KEY);
+    if (raw) {
+      const d = JSON.parse(raw) as Partial<SaveData>;
+      return {
+        ...base, ...d,
+        gear: { ...base.gear, ...d.gear }, owned: { ...base.owned, ...d.owned },
+        settings: { ...base.settings, ...d.settings }, stats: { ...base.stats, ...d.stats },
+      };
+    }
+    const legacy = store.getItem(LEGACY_KEY);
+    if (legacy) {
+      const o = JSON.parse(legacy) as { coins?: number; hats?: string[]; hat?: string; jacket?: number };
+      if (typeof o.coins === 'number') base.coins = Math.max(0, Math.floor(o.coins));
+      if (Array.isArray(o.hats)) base.owned.hats = [...new Set(['bobble', ...o.hats.filter(h => typeof h === 'string')])];
+      if (o.hat && base.owned.hats.includes(o.hat)) base.gear.hat = o.hat;
+      if (typeof o.jacket === 'number') base.gear.jacket = o.jacket;
+    }
+  } catch { /* corrupt save: start fresh */ }
+  return base;
+}
+
+export function writeSave(store: Store | null, s: SaveData): void {
+  try { store?.setItem(SAVE_KEY, JSON.stringify(s)); } catch { /* storage full or blocked */ }
+}
+
+export const totalStars = (s: SaveData): number => Object.values(s.stars).reduce((a, b) => a + b, 0);
+
+// ---------- Ghost encoding: 20 Hz samples of 8 floats, base64 Float32 ----------
+export const GHOST_HZ = 20;
+export const GHOST_FIELDS = 8; // x y z heading airSpin airPitch lean crouch
+
+export function encodeGhost(samples: number[]): string {
+  const f = new Float32Array(samples), b = new Uint8Array(f.buffer);
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+export function decodeGhost(str: string): Float32Array | null {
+  try {
+    const s = atob(str), b = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+    return new Float32Array(b.buffer);
+  } catch { return null; }
+}
