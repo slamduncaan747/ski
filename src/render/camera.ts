@@ -72,7 +72,7 @@ export class CameraRig {
       this.camX = t.x; this.camY = g; this.off.copy(this.a);
       this.look.set(Math.sin(this.yaw) * lookAhead, lookH, Math.cos(this.yaw) * lookAhead);
       if (this.introT >= 1) this.mode = 'chase';
-      this.fov(dt, 56, true);
+      this.fov(dt, 56 + (tall ? 12 : 0), true);
       this.snapNext = false;
       return;
     }
@@ -97,7 +97,7 @@ export class CameraRig {
     C.position.y += Math.sin(tt * 37) * rum;
     this.a.set(this.camX + (t.x - this.camX) * 0.4, this.camY + this.dip * 0.5, t.z).add(this.look);
     C.lookAt(this.a);
-    this.fov(dt, 58 + (tall ? 8 : 0) + clamp((v - 14) * 0.28, 0, 10) + (t.flow ? 4 : 0));
+    this.fov(dt, 58 + (tall ? 12 : 0) + clamp((v - 14) * 0.28, 0, 10) + (t.flow ? 4 : 0));
     this.snapNext = false;
   }
 

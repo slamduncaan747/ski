@@ -39,6 +39,8 @@ export class Skier {
   airborne = false; grinding: Rail | null = null; gvy: number | null = null;
   steer = 0; lean = 0; crouch = 0; tuck = 0; brake = false; slide = false; sprayK = 0;
   airTime = 0; airSpin = 0; airPitch = 0; spinV = 0; waitSpin = false; waitFlip = false;
+  /** Horizontal speed at takeoff: landings may not convert the drop into much more than this. */
+  airV0 = 0;
   grabType: GrabType | null = null; grabs: GrabRecord[] = [];
   tumble = 0; invuln = 0; revert = 0; edgeSide = 0; carveT = 0;
   bal = 0; grindT = 0; lastRail: Rail | null = null; railAir = false;
@@ -71,7 +73,7 @@ export class Skier {
       x, z, y: this.world.rideY(x, z), vx: Math.sin(heading) * speed, vy: 0, vz: Math.cos(heading) * speed, heading,
       airborne: false, grinding: null, gvy: null, tumble: 0, invuln: 0, airSpin: 0, airPitch: 0, spinV: 0,
       crouch: 0, steer: 0, lean: 0, revert: 0, tuck: 0, grabType: null, grabs: [], popQueued: false, takeoff: null,
-      lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, bal: 0,
+      lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, airV0: 0, bal: 0,
     });
     this.prevJump = false; this.prevUp = false;
     this.nearSet.clear(); this.events.length = 0;
@@ -134,6 +136,7 @@ export class Skier {
 
   private startAir(vy: number): void {
     this.airborne = true; this.vy = vy; this.airTime = 0; this.airSpin = 0; this.airPitch = 0; this.spinV = 0;
+    this.airV0 = Math.hypot(this.vx, this.vz);
     this.grabs = []; this.grabType = null; this.gvy = null;
     this.waitSpin = Math.abs(this.steer) > 0.1; this.waitFlip = true;
   }
@@ -184,6 +187,9 @@ export class Skier {
     const vn = (-gx * this.vx + this.vy - gz * this.vz) / nl, impact = -vn;
     // Keep only the velocity along the slope: landing on a downslope keeps your speed.
     this.vx -= vn * -gx / nl; this.vz -= vn * -gz / nl; this.vy = 0;
+    // ...but no free speed: there is no drag in the air, so big drops would otherwise pump you ever faster.
+    const vh = Math.hypot(this.vx, this.vz), cap = this.airV0 + 1;
+    if (vh > cap) { this.vx *= cap / vh; this.vz *= cap / vh; }
     this.airborne = false; this.gvy = null;
     const tumbling = this.tumble > 0;
     const spinK = Math.round(this.airSpin / Math.PI), pitchErr = Math.abs(wrapAngle(this.airPitch)), spinErr = Math.abs(this.airSpin - spinK * Math.PI);

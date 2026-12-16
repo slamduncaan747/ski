@@ -144,7 +144,7 @@ export class Hud {
       this.comboPts.set(fmtInt(C.base));
       this.comboMult.set(`× ${Math.max(1, C.mult)}`);
       if (C.mult !== this.lastMult) { this.comboMult.el.classList.remove('bump'); void this.comboMult.el.offsetWidth; this.comboMult.el.classList.add('bump'); }
-      this.comboList.set(C.tricks.join(' + '));
+      this.comboList.set((C.tricks.length > 4 ? '… + ' : '') + C.tricks.slice(-4).join(' + ')); // newest tricks stay visible
       this.comboBar.style.transform = `scaleX(${clamp(C.timer / Combo.WINDOW, 0, 1)})`;
     }
     this.lastMult = C.mult;

@@ -27,6 +27,8 @@ export class Bot {
   private planT = 0;
   private wobble = 0;
   private trick: { spin: number; grab: boolean; flip: number } | null = null;
+  /** The kicker or rail the bot has committed to: the x of its line and where it starts. */
+  private feature: { x: number; z0: number } | null = null;
   private buf: ReturnType<World['near']> = [];
   readonly input: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
 
@@ -62,7 +64,7 @@ export class Bot {
     }
     // Tall rails: ollie onto them.
     if (this.opts.tricks) for (const r of W.rails) {
-      if (r.h <= 0.7 || Math.abs(s.x - r.x) > 0.6) continue;
+      if (r.h <= 0.7 || Math.abs(s.x - r.x) > 0.9) continue;
       const d = r.z - r.len / 2 - s.z;
       if (d > 0 && d < v * 0.6) jump = d > v * 0.18;
     }
@@ -100,26 +102,46 @@ export class Bot {
       }
     }
     if (this.opts.tricks && !gate && !chasing) {
-      const k = W.kickers.find(q => q.z - s.z > 6 && q.z - s.z < 70);
-      const r = W.rails.find(q => q.z - q.len / 2 - s.z > 4 && q.z - q.len / 2 - s.z < 55);
-      if (r && (!k || r.z < k.z)) desired = r.x; else if (k) desired = k.x;
+      if (this.feature && s.z > this.feature.z0 + 1) this.feature = null;
+      this.feature ??= this.pickFeature(s);
+      const f = this.feature;
+      if (f) {
+        // Aim along the straight line through the feature's start so we arrive lined up, not still turning.
+        const d = f.z0 - s.z;
+        desired = d > L ? f.x : s.x + (f.x - s.x) * (L / Math.max(d, 2));
+      }
     }
     let best = desired, bestCost = Infinity;
     for (let off = -16; off <= 16; off += 2) {
       const cand = desired + off;
-      let cost = Math.abs(off) * 0.12;
+      // Hysteresis: sticking with the current line stops it dithering left-right-left in front of a tree.
+      let cost = Math.abs(off) * 0.12 + Math.abs(cand - this.planX) * 0.09;
       const lx = cand - T.cx(zA);
       if (Math.abs(lx) > half + 3) cost += 4 + (Math.abs(lx) - half) * 0.4;
-      for (let t = 0.2; t <= 1.01; t += 0.2) {
+      for (let t = 0.1; t <= 1.01; t += 0.1) {
         const px = s.x + (cand - s.x) * t, pz = s.z + L * t;
         for (const o of W.near(px, pz, 3.5, this.buf)) {
           const d = Math.hypot(o.x - px, o.z - pz) - o.r;
-          if (d < 2.2) cost += (2.2 - d) * 6 * (1.4 - t);
+          if (d < 2.2) cost += (2.2 - d) * 3 * (1.4 - t);
         }
-        if (!this.opts.tricks) for (const k of W.kickers) if (Math.abs(pz - k.z) < k.len && Math.abs(px - k.x) < k.hw + 1) cost += 1.5;
+        if (!this.opts.tricks) for (const k of W.kickers) if (Math.abs(pz - k.z) < k.len && Math.abs(px - k.x) < k.hw + 1) cost += 0.75;
       }
       if (cost < bestCost) { bestCost = cost; best = cand; }
     }
+    return best;
+  }
+
+  /** Nearest kicker or rail ahead that can still be lined up from here. */
+  private pickFeature(s: Skier): { x: number; z0: number } | null {
+    const W = this.world;
+    let best: { x: number; z0: number } | null = null;
+    const consider = (x: number, z0: number): void => {
+      const d = z0 - s.z;
+      if (d < 3 || d > 70 || Math.abs(x - s.x) > 2 + (d - 3) * 0.42) return;
+      if (!best || z0 < best.z0) best = { x, z0 };
+    };
+    for (const k of W.kickers) consider(k.x, k.z - k.len / 2);
+    for (const r of W.rails) consider(r.x, r.z - r.len / 2);
     return best;
   }
 

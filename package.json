@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "calibrate": "vitest run tests/calibrate.test.ts --reporter verbose",
+    "calibrate": "vitest run tests/calibrate.test.ts --silent=false",
     "e2e": "node e2e/smoke.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build"
   },

@@ -73,7 +73,7 @@ export const GLACIER: CourseDef = {
     {
       id: 'glacier-race', kind: 'race', name: 'Ice Box',
       blurb: 'Time trial over the ice and off the cliff. Your ghost is waiting.',
-      stars: [53, 45.5, 42.5], ghost: true,
+      stars: [54.5, 45.5, 42.5], ghost: true,
     },
   ],
 };

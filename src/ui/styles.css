@@ -185,7 +185,7 @@ kbd {
   #touch .tcol { position: absolute; bottom: calc(36px + var(--safe-b)); display: flex; flex-direction: column; gap: 12px; }
   #touch .left { left: calc(16px + var(--safe-l)); }
   #touch .right { right: calc(16px + var(--safe-r)); align-items: flex-end; }
-  #touch .ttop { position: absolute; right: calc(76px + var(--safe-r)); top: calc(14px + var(--safe-t)); }
+  #touch .ttop { position: absolute; right: calc(16px + var(--safe-r)); top: calc(74px + var(--safe-t)); }
   #touch button {
     width: 78px; height: 58px; border-radius: 18px; border: 3px solid var(--ink); background: rgba(255, 248, 234, .82);
     box-shadow: 0 4px 0 var(--ink); font: 400 15px var(--display); letter-spacing: .04em;
@@ -193,8 +193,18 @@ kbd {
   #touch button.big { width: 104px; height: 104px; border-radius: 50%; background: rgba(255, 194, 61, .9); font-size: 20px; }
   #touch button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
   #touch .ttop button { width: 46px; height: 46px; border-radius: 14px; font-size: 20px; }
-  #hudBL { bottom: calc(150px + var(--safe-b)); }
+  #hudBL { bottom: calc(182px + var(--safe-b)); }
   #prompt { bottom: calc(100px + var(--safe-b)); }
+  /* Keep the course progress bar between the two button columns. */
+  #progress { left: calc(110px + var(--safe-l)); right: calc(132px + var(--safe-r)); width: auto; }
+}
+/* Phones held sideways: too short for the full standings between the top HUD and the buttons. */
+@media (pointer: coarse) and (max-height: 500px) {
+  #standings { display: none; }
+  #touch .tcol { bottom: calc(24px + var(--safe-b)); gap: 10px; }
+  #touch button { height: 52px; }
+  #touch button.big { width: 96px; height: 96px; }
+  #hudBL { bottom: calc(160px + var(--safe-b)); }
 }
 
 /* ---------- Buttons ---------- */
@@ -251,7 +261,7 @@ kbd {
 .wallet span { padding: 6px 14px; border-radius: 14px; background: var(--cream); border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink); font: 400 20px var(--display); }
 #mapBody {
   flex: 1; display: flex; gap: 18px; overflow-x: auto; overflow-y: hidden; padding: 10px calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l));
-  scroll-snap-type: x proximity; touch-action: pan-x; align-items: flex-start;
+  scroll-snap-type: x proximity; scroll-padding-inline: calc(20px + var(--safe-l)) calc(20px + var(--safe-r)); touch-action: pan-x; align-items: flex-start;
 }
 .course {
   flex: 0 0 min(340px, 86vw); scroll-snap-align: start; border-radius: 20px; background: var(--paper); border: 3px solid var(--ink);

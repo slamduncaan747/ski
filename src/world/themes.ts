@@ -26,10 +26,10 @@ export const THEMES = {
   },
   sunset: {
     label: 'Golden hour',
-    skyTop: 0x5562b5, skyMid: 0xee9f7c, skyHorizon: 0xffd59c, sunColor: 0xffd08a,
+    skyTop: 0x5562b5, skyMid: 0xee9f7c, skyHorizon: 0xffd59c, sunColor: 0xffd9a8,
     sunDir: [-0.62, 0.26, 0.74], fog: 0xf1c6a4, fogNear: 180, fogFar: 1750,
-    hemiSky: 0xffdcc0, hemiGround: 0x6c5a7a, hemiIntensity: 1.2, sunIntensity: 2.3,
-    snowLit: 0xfff0dc, snowShade: 0xb3a5d8, snowWarm: 0xffd6a4,
+    hemiSky: 0xeadcf0, hemiGround: 0x5f5684, hemiIntensity: 1.25, sunIntensity: 2.15,
+    snowLit: 0xfff6f0, snowShade: 0xa29fdc, snowWarm: 0xffe2cc,
     rock: [0x86717c, 0x5e4c5c], pine: [0x33503d, 0x223526], snowfall: 0, glow: 0.45,
     peaks: [0x8a6a80, 0x5d4a63, 0xffe4d6],
     music: { root: 87.31, scale: [0, 2, 4, 7, 9, 10, 12], bpm: 120 },
