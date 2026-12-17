@@ -18,16 +18,21 @@ are relative, so it runs from any static host or sub-folder.
 
 | Action | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
-| Steer | A / D or ← / → | Left stick, D-pad | Drag anywhere |
-| Tuck (speed) | W or ↑ | Stick up, RT | TUCK |
-| Brake (with steer: power slide) | S or ↓ | Stick down, LT | BRAKE |
-| Jump: hold to crouch, release to pop | Space | A | JUMP |
-| Grab, held in the air | Shift, J or K | X, B or RB | GRAB |
-| Spin and flip in the air | Steer, tuck or brake | Stick | Drag |
+| Steer | A / D or ← / → | Left stick, D-pad | Hold the left or right side |
+| Speed | W or ↑ (tuck) | Stick up, RT (tuck) | Tap left and right in turn (skate) |
+| Brake (with steer: power slide) | S or ↓ | Stick down, LT | Hold a side and drag down |
+| Jump: hold to crouch, release to pop | Space | A | Tap both sides together |
+| Grab, held in the air | Shift, J or K | X, B or RB | Hold both sides |
+| Spin and flip in the air | Steer, tuck or brake | Stick | Hold a side; drag up or down |
 | Reset to the piste | Q | LB | ↺ |
 | Restart the run | R | Y | |
 | Pause | Esc or P | Start | ❚❚ |
 | Camera | C | Back | |
+
+On touch screens, each tap is a skating stride: alternate sides, and the faster you tap the faster
+you go, with diminishing returns as you near top speed. Two taps that land at almost the same
+moment count as a jump, so rushing the rhythm can throw you into the air. Settings → Touch switches
+to the classic layout of drag-to-steer plus on-screen buttons.
 
 Combining a grab with tuck or brake gives a nose or tail grab, and with steering an indy.
 Release a jump right at a kicker's lip for a perfect pop. Land straight, and keep moving

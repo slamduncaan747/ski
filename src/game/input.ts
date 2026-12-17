@@ -1,14 +1,27 @@
 import { clamp } from '../core/math';
 import type { SkierInput } from '../sim/skier';
+import { TapControls } from './taps';
+
+export type TouchScheme = 'taps' | 'buttons';
 
 export type Action = 'pause' | 'restart' | 'reset' | 'confirm' | 'back' | 'cam' | 'debug' | 'prev' | 'next';
 
 /**
  * Keyboard, gamepad and touch merged into one SkierInput, plus edge-triggered menu actions.
  * Digital steering is eased into an analog value by the skier sim itself.
+ * Touch has two schemes: "taps" (tap screen sides to skate, both to jump; see taps.ts) and
+ * "buttons" (drag to steer plus on-screen buttons).
  */
 export class Input {
-  readonly state: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
+  readonly state: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false, stride: 0 };
+  readonly taps = new TapControls();
+  scheme: TouchScheme = 'taps';
+  /** Set by the game: accept screen taps as riding input (only while a run is on screen). */
+  tapsLive = false;
+  /** Set by the game: the player is in the air (taps then mean spin / grab / flip). */
+  airborne = false;
+  /** Called with each recognised tap for on-screen feedback. */
+  onTap: ((x: number, y: number, kind: 'stride' | 'jump' | null, side: number) => void) | null = null;
   private keys = new Set<string>();
   private actions: Action[] = [];
   private padPrev: boolean[] = [];
@@ -16,7 +29,7 @@ export class Input {
   private touchId: number | null = null;
   private touchX0 = 0;
   private touchBtns = new Set<string>();
-  lastDevice: 'keys' | 'pad' | 'touch' = 'keys';
+  lastDevice: 'keys' | 'pad' | 'touch' = matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'keys';
   onAny: (() => void) | null = null;
 
   constructor(canvas: HTMLElement, touchRoot: HTMLElement) {
@@ -33,9 +46,23 @@ export class Input {
     addEventListener('keyup', e => this.keys.delete(e.code));
     addEventListener('blur', () => this.clear());
 
-    // Touch: drag anywhere on the canvas to steer; buttons for the rest.
+    // Touch, "taps" scheme: listen on the window so fingers landing on HUD text still count.
+    const riding = (e: PointerEvent) => this.scheme === 'taps' && this.tapsLive && e.pointerType !== 'mouse'
+      && !(e.target instanceof Element && e.target.closest('button, dialog, .screen'));
+    addEventListener('pointerdown', e => {
+      if (!riding(e)) return;
+      this.onAny?.(); this.lastDevice = 'touch';
+      const side = e.clientX < innerWidth / 2 ? 1 : -1;
+      const kind = this.taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp / 1000, innerWidth);
+      this.onTap?.(e.clientX, e.clientY, kind, side);
+    });
+    addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') this.taps.move(e.pointerId, e.clientY); });
+    const lift = (e: PointerEvent) => { if (e.pointerType !== 'mouse') this.taps.up(e.pointerId); };
+    addEventListener('pointerup', lift); addEventListener('pointercancel', lift);
+
+    // Touch, "buttons" scheme: drag anywhere on the canvas to steer; buttons for the rest.
     canvas.addEventListener('pointerdown', e => {
-      if (e.pointerType === 'mouse' || this.touchId !== null) return;
+      if (this.scheme !== 'buttons' || e.pointerType === 'mouse' || this.touchId !== null) return;
       this.onAny?.(); this.lastDevice = 'touch';
       this.touchId = e.pointerId; this.touchX0 = e.clientX; this.touchSteer = 0;
       canvas.setPointerCapture(e.pointerId);
@@ -54,7 +81,14 @@ export class Input {
     }
   }
 
-  clear(): void { this.keys.clear(); this.touchBtns.clear(); this.touchSteer = 0; this.touchId = null; }
+  clear(): void { this.keys.clear(); this.touchBtns.clear(); this.touchSteer = 0; this.touchId = null; this.taps.clear(); this.state.stride = 0; }
+
+  /** A sim step has applied the current stride: move on to the next queued one. */
+  consumeStride(): void {
+    if (!this.state.stride) return;
+    this.taps.takeStride();
+    this.state.stride = this.taps.peekStride();
+  }
 
   /** Drain queued menu actions. */
   takeActions(): Action[] { const a = this.actions; this.actions = []; return a; }
@@ -66,6 +100,12 @@ export class Input {
     let up = k.has('KeyW') || k.has('ArrowUp'), down = k.has('KeyS') || k.has('ArrowDown');
     let jump = k.has('Space'), grab = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyJ') || k.has('KeyK');
     if (this.touchId !== null && Math.abs(this.touchSteer) > 0.08) steer = -this.touchSteer;
+    if (this.scheme === 'taps') {
+      const T = this.taps.sample(performance.now() / 1000, this.airborne);
+      if (T.steer) steer = T.steer;
+      up ||= T.up; down ||= T.down; jump ||= T.jump; grab ||= T.grab;
+    }
+    S.stride = this.taps.peekStride();
     if (this.touchBtns.has('tuck')) up = true;
     if (this.touchBtns.has('brake')) down = true;
     if (this.touchBtns.has('jump')) jump = true;

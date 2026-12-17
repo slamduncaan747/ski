@@ -6,7 +6,11 @@ import { airTrick, grindTrick, type GrabRecord, type GrabType, type Trick } from
 export interface SkiStats { speed: number; turn: number; pop: number; spin: number }
 
 /** One tick of player (or bot) intent. `steer` is -1..1 with +1 meaning "turn left". */
-export interface SkierInput { steer: number; up: boolean; down: boolean; jump: boolean; grab: boolean }
+export interface SkierInput {
+  steer: number; up: boolean; down: boolean; jump: boolean; grab: boolean;
+  /** A skating push this step from a tap (touch controls): +1 left side, -1 right side. */
+  stride?: number;
+}
 export const NO_INPUT: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
 
 export type LandQuality = 'perfect' | 'clean' | 'sketchy';
@@ -21,12 +25,19 @@ export type SimEvent =
   | { t: 'carve' }
   | { t: 'bonk'; v: number }
   | { t: 'gap'; gap: GapDef }
-  | { t: 'flow' };
+  | { t: 'flow' }
+  | { t: 'stride'; side: number; alt: boolean };
 
 export const G_AIR = 24;
 const G_SLOPE = 15.5;
 const TRANSFER: GapDef = { id: 'transfer', name: 'RAIL TRANSFER', pts: 700, kind: 'air', to: { z0: 0, z1: 0, lx0: 0, lx1: 0 } };
 export const FLOW_TIME = 6;
+/**
+ * Skating strides (touch taps). Each push adds `kick` m/s, fading to nothing at `cap` m/s, so tapping faster
+ * pays off from low speed and on gentle pitches but barely beats a tuck on steep ones. Pushing off the same
+ * foot twice is weak; a steady rhythm also holds you in a tuck.
+ */
+export const STRIDE = { kick: 0.5, cap: 24, same: 0.35, rhythm: 0.5 } as const;
 
 /**
  * Skier physics at a fixed 60 Hz step. Carving on the ground, ballistic air with spin / flip / grab,
@@ -47,6 +58,8 @@ export class Skier {
   takeoff: { x: number; z: number; ramp: Kicker | null } | null = null;
   lastRamp: Kicker | null = null;
   popQueued = false; private prevJump = false; private prevUp = false;
+  /** Last stride: side and sim time, and a decaying signed push for the rig to animate. */
+  strideSide = 0; strideT = -9; push = 0;
   flow = 0; flowT = 0;
   /** Rival handicap: scales top speed and drag. */
   speedScale = 1;
@@ -75,7 +88,7 @@ export class Skier {
       crouch: 0, steer: 0, lean: 0, revert: 0, tuck: 0, grabType: null, grabs: [], popQueued: false, takeoff: null,
       lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, airV0: 0, bal: 0,
     });
-    this.prevJump = false; this.prevUp = false;
+    this.prevJump = false; this.prevUp = false; this.strideSide = 0; this.strideT = -9; this.push = 0;
     this.nearSet.clear(); this.events.length = 0;
     this.safe = { x, z, heading, t: this.t };
   }
@@ -111,7 +124,8 @@ export class Skier {
     this.steer += (want - this.steer) * damp(want * this.steer < 0 ? 30 : 18, dt);
     this.brake = control && inp.down && this.grounded;
     this.slide = this.brake && Math.abs(this.steer) > 0.3;
-    const tucking = control && inp.up && this.grounded;
+    const tucking = control && (inp.up || this.t - this.strideT < STRIDE.rhythm) && this.grounded;
+    this.push *= Math.exp(-7 * dt);
     this.tuck += (+tucking - this.tuck) * damp(9, dt);
     if (control && inp.jump && this.grounded) this.crouch = Math.min(1, this.crouch + dt * 3.2);
     else if (!inp.jump) this.crouch = Math.max(this.tumble > 0 ? 0.8 : 0, this.crouch - dt * 5);
@@ -139,6 +153,14 @@ export class Skier {
     this.airV0 = Math.hypot(this.vx, this.vz);
     this.grabs = []; this.grabType = null; this.gvy = null;
     this.waitSpin = Math.abs(this.steer) > 0.1; this.waitFlip = true;
+  }
+
+  /** A skating push: returns the speed it adds. */
+  private stride(side: number, speed: number, sp: number): number {
+    const alt = side !== this.strideSide || this.t - this.strideT > 0.9;
+    this.strideSide = side; this.strideT = this.t; this.push = side;
+    this.events.push({ t: 'stride', side, alt });
+    return STRIDE.kick * (alt ? 1 : STRIDE.same) * clamp(1 - speed / (STRIDE.cap * sp), 0, 1);
   }
 
   private ollie(): void {
@@ -234,6 +256,7 @@ export class Skier {
     speed -= (drag * speed * speed + mu + (this.brake && !this.slide ? 7.5 : 0)) * dt;
     if (control && inp.up && speed < 7) speed += 6 * dt; // skate on the flats
     if (control && upTap && speed < 9) speed += 2.4;
+    if (control && inp.stride) speed += this.stride(inp.stride, speed, sp);
     // Carve rhythm: linking clean edge changes pumps a little speed and keeps combos alive.
     const side = Math.sign(this.steer);
     if (Math.abs(this.steer) > 0.55 && speed > 11 && !this.slide) {

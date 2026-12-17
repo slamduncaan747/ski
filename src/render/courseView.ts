@@ -354,7 +354,7 @@ export class CourseView {
           const rig = new SkierRig({ jacket: JACKETS[i % JACKETS.length], hat: HATS[i % HATS.length], ski: 0x3fb6a8 });
           const s = i % 2 ? 1 : -1, z = p.z0 + Math.floor(i / 2) * 5, x = T.cx(z) + s * (this.def.pisteW * 0.55 + (i % 3) * 1.5);
           rig.root.scale.setScalar(1.05); this.root.add(rig.root);
-          rig.pose({ x, y: this.h(x, z), z, heading: s > 0 ? -Math.PI / 2 : Math.PI / 2, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0.15, lean: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0 }, 1, (a, b) => this.h(a, b));
+          rig.pose({ x, y: this.h(x, z), z, heading: s > 0 ? -Math.PI / 2 : Math.PI / 2, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0.15, lean: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, push: 0 }, 1, (a, b) => this.h(a, b));
           mergeStatic(rig.root);
           this.crowd.push({ rig, x, z, ph: i * 0.7 + rnd() });
         }

@@ -224,6 +224,7 @@ export class Menus {
       <div class="row"><label>Graphics</label>${seg('quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}</div>
       <div class="row"><label>Shake</label>${seg('shake', [['true', 'On'], ['false', 'Off']])}</div>
       <div class="row"><label>FPS</label>${seg('fps', [['false', 'Hide'], ['true', 'Show']])}</div>
+      <div class="row"><label>Touch</label>${seg('touch', [['taps', 'Tap sides'], ['buttons', 'Buttons']])}</div>
       <div class="row"><label class="danger">Progress</label><button class="btn small" id="resetBtn">Reset all progress</button></div>`;
     const done = back ?? (() => this.closePanel());
     this.openPanel('settings', 'Settings', body, [{ label: 'Done', primary: true, fn: done }], done);
@@ -259,7 +260,7 @@ export class Menus {
       <tr><td><kbd>Q</kbd></td><td>Back to the last safe spot</td></tr>
       <tr><td><kbd>R</kbd> · <kbd>Esc</kbd> · <kbd>C</kbd></td><td>Restart · pause · camera</td></tr>
       <tr><td>🎮 Gamepad</td><td>Stick steers, <b>A</b> jump, <b>X</b>/<b>RB</b> grab, <b>RT</b> tuck, <b>LT</b> brake, <b>LB</b> reset, <b>Y</b> restart</td></tr>
-      <tr><td>📱 Touch</td><td>Drag anywhere to steer; on-screen buttons for the rest</td></tr></table>
+      <tr><td>📱 Touch</td><td>Tap the <b>left</b> and <b>right</b> sides in turn to <b>skate</b>: faster taps, more speed. Tap <b>both at once</b> to <b>jump</b> (hold both up a kicker for a perfect pop), so keep your rhythm clean! <b>Hold</b> a side to turn; drag down to brake. In the air: hold a side to spin, both to grab, drag up or down to flip. Prefer buttons? Switch <b>Touch</b> in Settings.</td></tr></table>
       <ul class="tips">
         <li>Land with your skis pointing downhill. Let go of steering before touchdown for a <b>perfect</b> landing.</li>
         <li>Tricks, gaps, close calls and carves chain into a <b>combo</b>. Keep it going before the bar runs out.</li>

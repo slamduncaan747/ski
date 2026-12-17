@@ -20,6 +20,7 @@ import { Input, type Action } from './input';
 import { applyResult, nextEvent } from './progress';
 import { Run, type RunEvent, type SfxName } from './run';
 import { decodeGhost, defaultSave, GHOST_FIELDS, GHOST_HZ, loadSave, writeSave, type SaveData } from './save';
+import type { CoachDevice } from './tutorial';
 
 const STEP = 1 / 60;
 type Mode = 'boot' | 'menu' | 'play' | 'paused' | 'results';
@@ -72,7 +73,7 @@ export class App implements MenuHost {
   private fps = { t: 0, n: 0, v: 60, show: false, debug: false };
   private pose: PoseState = {
     x: 0, y: 0, z: 0, heading: 0, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0, lean: 0, tuck: 0,
-    grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0,
+    grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, push: 0,
   };
   private target: CamTarget = { x: 0, y: 0, z: 0, vx: 0, vz: 0, airborne: false, flow: false };
   private ground = (x: number, z: number): number => this.world!.heightAt(x, z);
@@ -88,6 +89,7 @@ export class App implements MenuHost {
     this.weather = new Weather(sc);
     this.input = new Input(this.gfx.renderer.domElement, document.getElementById('touch')!);
     this.input.onAny = () => this.audio.init();
+    this.input.onTap = (x, y, kind, side) => this.hud.ripple(x, y, kind, side);
     addEventListener('pointerdown', () => this.audio.init(), { capture: true });
     this.menus = new Menus(this);
     document.getElementById('pauseBtn')!.onclick = () => this.pause();
@@ -114,6 +116,8 @@ export class App implements MenuHost {
     A.mix = { master: S.master, music: S.music, sfx: S.sfx }; A.applyMix();
     if (this.gfx.quality !== S.quality) this.gfx.setQuality(S.quality as Quality);
     this.cam.style = S.cam;
+    this.input.scheme = S.touch === 'buttons' ? 'buttons' : 'taps';
+    document.body.dataset.touch = this.input.scheme;
     this.fps.show = S.fps || this.fps.debug;
     this.fpsEl.classList.toggle('hidden', !this.fps.show);
     if (this.course) this.weather.density = this.course.theme.snowfall * (S.quality === 'low' ? 0.4 : 1);
@@ -349,6 +353,7 @@ export class App implements MenuHost {
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     this.tickFps(dt);
+    this.input.tapsLive = this.mode === 'play' && !!this.run && !this.run.done && !this.autopilot;
     const inp = this.input.poll();
     for (const a of this.input.takeActions()) this.onAction(a);
     if (!this.world || !this.view) return;
@@ -377,16 +382,25 @@ export class App implements MenuHost {
     let n = 0;
     while (this.acc >= STEP && n < max) {
       const i = this.autopilot && !run.done ? this.autopilot.think(run.player, STEP) : this.mode === 'play' ? inp : NO_INPUT;
+      if (run.coach) run.coach.device = this.coachDevice();
       run.tick(STEP, i);
+      if (i === inp) this.input.consumeStride();
       for (const e of run.events) this.onRunEvent(e);
       run.events.length = 0;
       this.acc -= STEP; n++;
     }
     if (n >= max) this.acc = 0;
+    this.input.airborne = !run.player.grounded;
     if (run.done && this.mode === 'play') {
       if (!this.orbiting && run.finishT > 0.8) { this.orbiting = true; this.cam.startOrbit(); }
       if (run.finishT > (run.state === 'failed' ? 2.4 : 2.8)) this.showResults();
     }
+  }
+
+  /** Which controls the tutorial should describe. */
+  private coachDevice(): CoachDevice {
+    const d = this.input.lastDevice;
+    return d === 'touch' ? this.input.scheme : d;
   }
 
   private stepAttract(dt: number): void {
@@ -418,7 +432,7 @@ export class App implements MenuHost {
     P.lean = lerp(p.lean, s.lean, k);
     P.revert = s.revert; P.tumble = s.tumble; P.crouch = s.crouch; P.tuck = s.tuck;
     P.grabType = s.grabType; P.grabBlend = act.grab; P.airborne = s.airborne; P.grinding = s.grinding;
-    P.brake = s.brake; P.slide = s.slide; P.vx = s.vx; P.vz = s.vz; P.flowT = s.flowT;
+    P.brake = s.brake; P.slide = s.slide; P.vx = s.vx; P.vz = s.vz; P.flowT = s.flowT; P.push = s.push;
     return P;
   }
 
@@ -534,6 +548,7 @@ export class App implements MenuHost {
       case 'flake': A.flake(Number(arg) || 0); break;
       case 'token': A.token(Number(arg) || 0); break;
       case 'count': A.count(!!arg); break;
+      case 'stride': A.stride(Number(arg) || 0); break;
       case 'secret': A.flow(); A.cash(); break;
       default: A[name](); break;
     }

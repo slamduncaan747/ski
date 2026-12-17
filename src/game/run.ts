@@ -12,7 +12,7 @@ import { Coach } from './tutorial';
 export type FeedbackStyle = 'good' | 'great' | 'bad' | 'info' | 'gap' | 'combo';
 export type SfxName =
   | 'pop' | 'grab' | 'land' | 'thud' | 'crash' | 'bonk' | 'gate' | 'miss' | 'cash' | 'flake' | 'token'
-  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret';
+  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'stride';
 export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn';
 export type RunEvent =
   | { k: 'callout'; text: string; style: FeedbackStyle; big?: boolean }
@@ -308,6 +308,7 @@ export class Run {
         p.addFlow(0.012); this.sfx('carve');
         break;
       case 'bonk': this.sfx('bonk'); this.emit({ k: 'shake', a: 0.3 }); break;
+      case 'stride': this.sfx('stride', e.side * (e.alt ? 1 : 0.4)); break;
       case 'gap':
         C.add(e.gap.name, e.gap.pts); p.addFlow(0.15);
         this.say('GAP · ' + e.gap.name, 'gap', true); this.sfx('gate');

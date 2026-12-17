@@ -8,6 +8,8 @@ export interface Settings {
   quality: Quality;
   shake: boolean;
   fps: boolean;
+  /** Touch controls: tap screen sides to skate (default) or the classic drag + buttons. */
+  touch: 'taps' | 'buttons';
 }
 
 export interface SaveData {
@@ -39,7 +41,7 @@ export function defaultSave(): SaveData {
     v: 2, coins: 0, stars: {}, best: {}, ghosts: {}, flakes: [], secrets: [], gaps: [],
     gear: { ski: 'rental', hat: 'bobble', jacket: 0 },
     owned: { skis: ['rental'], hats: ['bobble'] },
-    settings: { master: 0.8, music: 0.55, sfx: 0.9, cam: 'chase', quality: 'high', shake: true, fps: false },
+    settings: { master: 0.8, music: 0.55, sfx: 0.9, cam: 'chase', quality: 'high', shake: true, fps: false, touch: 'taps' },
     stats: { runs: 0, tricks: 0, bestCombo: 0, nearMisses: 0, crashes: 0, yetiBeaten: false },
     seenIntro: false,
     lastCourse: 'bunny',

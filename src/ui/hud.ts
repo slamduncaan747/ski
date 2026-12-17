@@ -60,11 +60,22 @@ export class Hud {
   private aval: HTMLElement | null = null;
   private rows: HTMLElement[] = [];
   private lastMult = 0;
+  private tapHint = $('tapHint');
+  private ripples = $('ripples');
+  private coarse = matchMedia?.('(pointer: coarse)').matches ?? false;
   private standT = 0;
 
   show(on: boolean): void {
     show(this.root, on);
     if (!on) { this.vig.danger.style.opacity = '0'; this.vig.speed.style.opacity = '0'; this.vig.flow.classList.remove('on'); }
+  }
+
+  /** A ripple where a finger landed: teal left, coral right, gold when it made a jump. */
+  ripple(x: number, y: number, kind: 'stride' | 'jump' | null, side: number): void {
+    if (this.ripples.childElementCount > 12) this.ripples.firstElementChild?.remove();
+    const r = this.el('i', `rip ${kind === 'jump' ? 'j' : side > 0 ? 'l' : 'r'}`, this.ripples);
+    r.style.left = `${x}px`; r.style.top = `${y}px`;
+    r.addEventListener('animationend', () => r.remove());
   }
 
   /** Build per-run widgets (progress markers, standings rows). */
@@ -103,6 +114,8 @@ export class Hud {
 
   update(run: Run, dt: number, x: HudExtras): void {
     const p = run.player, ev = run.event, kind = run.kind, L = run.course.length;
+    // Show the tap zones while the clock counts down (touch "tap sides" scheme only).
+    show(this.tapHint, this.coarse && document.body.dataset.touch === 'taps' && run.state === 'countdown');
     // Timer and next target.
     const time = kind === 'slalom' ? run.raceTime : run.time;
     this.timer.set(fmtTime(time));

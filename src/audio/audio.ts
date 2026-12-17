@@ -123,6 +123,8 @@ export class AudioEngine {
   token(n: number): void { const f = 784 * Math.pow(2, (Math.min(n, 10) * 2) / 12); this.tone(f, f * 1.5, 0.16, 'triangle', 0.12); this.tone(f * 2, f * 2, 0.1, 'sine', 0.05, 0.05); }
   near(): void { this.noise(0.3, 3000, 600, 0.09, 2); }
   carve(): void { this.noise(0.22, 2600, 700, 0.06); }
+  /** Skating push: a short swish, pitched by foot; a weak same-foot push is quieter. */
+  stride(k: number): void { this.noise(0.13, k > 0 ? 2100 : 1700, 500, 0.035 + Math.abs(k) * 0.03, 1.4); }
   count(go: boolean): void { this.tone(go ? 880 : 440, go ? 880 : 440, go ? 0.45 : 0.16, 'square', 0.07); }
   flow(): void { [523, 659, 784, 1046, 1318].forEach((n, i) => this.tone(n, n * 1.01, 0.3, 'triangle', 0.08, i * 0.05)); }
   finish(): void { [523, 659, 784, 1046].forEach((n, i) => this.tone(n, n * 1.02, 0.25, 'triangle', 0.14, i * 0.1)); this.cheer(); }
