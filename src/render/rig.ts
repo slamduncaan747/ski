@@ -8,8 +8,8 @@ export interface PoseState {
   airPitch: number; airSpin: number; tumble: number; crouch: number; lean: number; tuck: number;
   grabType: string | null; grabBlend: number; airborne: boolean; grinding: unknown; brake: boolean; slide: boolean;
   vx: number; vz: number; flowT: number;
-  /** Decaying skating push, signed by side (+1 left). */
-  push: number;
+  /** 0..1 how deep the skis ride in powder. */
+  sink: number;
 }
 
 export interface Rig {
@@ -162,11 +162,11 @@ export class SkierRig implements Rig {
     const spread = r.slide ? 0.1 : 0;
     for (const g of this.skis) {
       const s = g.userData.s as number, gs = grab * (gt === 'mute' ? 0 : s * 0.18);
-      // Skating: the pushing ski kicks out to the side and back, toe out, then glides home.
-      const pk = r.airborne ? 0 : Math.max(0, r.push * s), kx = s * (0.2 + spread + pk * 0.3) + gs;
-      g.position.set(kx, grab * 0.32 + (r.airborne ? 0.05 : 0) + pk * 0.08, -pk * 0.3);
-      g.rotation.set(grab * (gt === 'tail' ? 0.45 : gt === 'nose' ? -0.4 : 0), (r.brake && !r.slide ? -s * 0.35 : 0) + s * pk * 0.5, -lean * 0.55);
-      _a.set(kx, 0.32 + grab * 0.32 + pk * 0.08, -pk * 0.3); _b.set(s * 0.17 + this.hips.position.x, hipY - 0.05, this.hips.position.z);
+      // In powder the skis ride under the surface.
+      const kx = s * (0.2 + spread) + gs, sink = r.airborne ? 0 : r.sink * 0.28;
+      g.position.set(kx, grab * 0.32 + (r.airborne ? 0.05 : 0) - sink, 0);
+      g.rotation.set(grab * (gt === 'tail' ? 0.45 : gt === 'nose' ? -0.4 : 0), r.brake && !r.slide ? -s * 0.35 : 0, -lean * 0.55);
+      _a.set(kx, 0.32 + grab * 0.32 - sink, 0); _b.set(s * 0.17 + this.hips.position.x, hipY - 0.05, this.hips.position.z);
       this.link(this.thighs[s < 0 ? 0 : 1], _a, _b, 0.25);
     }
     const sp = Math.hypot(r.vx, r.vz);

@@ -44,6 +44,16 @@ export const THEMES = {
     peaks: [0x5e7088, 0x3f4f66, 0xeef8ff],
     music: { root: 92.5, scale: [0, 2, 3, 7, 8, 12, 14], bpm: 136 },
   },
+  alpine: {
+    label: 'High alpine',
+    skyTop: 0x1b4c9c, skyMid: 0x6ea6de, skyHorizon: 0xdcebf8, sunColor: 0xfff7e6,
+    sunDir: [-0.45, 0.58, 0.58], fog: 0xd9e6f2, fogNear: 280, fogFar: 2700,
+    hemiSky: 0xd8e6f6, hemiGround: 0x7b88a0, hemiIntensity: 1.2, sunIntensity: 2.5,
+    snowLit: 0xffffff, snowShade: 0xb0c3e6, snowWarm: 0xfff5e6,
+    rock: [0x6e7480, 0x4a4f5b], pine: [0x27482f, 0x15291b], snowfall: 0.04, glow: 0.25,
+    peaks: [0x5a6474, 0x3e4553, 0xf6f9fd],
+    music: { root: 116.54, scale: MAJOR_PENTA, bpm: 134 },
+  },
   dusk: {
     label: 'Dusk',
     skyTop: 0x241d4f, skyMid: 0x7a4a8c, skyHorizon: 0xf08a6a, sunColor: 0xff9a6a,

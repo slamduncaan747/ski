@@ -9,6 +9,7 @@ export const GLACIER: CourseDef = {
   tagline: 'Steep, icy and fast. Something big lives up here.',
   unlock: 15,
   seed: 41,
+  alt: 2950,
   theme: THEMES.glacier,
   length: 1350,
   center: [[26, 0.0048, 1], [9, 0.016, 0]],
@@ -17,7 +18,16 @@ export const GLACIER: CourseDef = {
   pisteW: 24,
   wall: { w: 66, amp: 12, freq: 0.01 },
   bumps: 1.6,
+  zones: [
+    { z: 0, name: 'Glacier Head' },
+    { z: 590, name: 'Frozen Lake' },
+    { z: 960, name: 'The Icefall', whiteout: true, snow: 0.5 },
+    { z: 1250, name: 'Ice Lodge' },
+  ],
   features: [
+    { kind: 'ice', lx: -4, z: 200, r: 11, rz: 40 },
+    { kind: 'fork', z0: 340, z1: 570, split: 20, chute: 1, ridge: 5, prize: 'gate' },
+    { kind: 'ice', lx: 6, z: 830, r: 10, rz: 30 },
     { kind: 'lake', lx: -6, z: 650, r: 30 },
     { kind: 'cliff', z: 905, lx0: -40, lx1: 8, drop: 7 },
     { kind: 'rollers', z0: 1050, z1: 1120, spacing: 17, amp: 1.5, halfW: 20 },
@@ -30,7 +40,7 @@ export const GLACIER: CourseDef = {
     { lx: 8, z: 1180, h: 2.6 },
   ],
   rails: [{ lx: -10, z: 780, len: 18, h: 1.1, kind: 'rail' }],
-  trees: { density: 1.05, islands: [[8, 420, 4], [-10, 1240, 4], [12, 1000, 3]], startZ: 80 },
+  trees: { density: 1.05, islands: [[0, 430, 4], [-10, 1240, 4], [12, 1000, 3]], startZ: 80 },
   rocks: [[-22, 140, 2.4], [22, 520, 2.2], [-23, 1000, 2], [21, 1290, 2.4]],
   props: [
     { kind: 'hut', lx: 22, z: -32, s: 1.25, ry: Math.PI, roof: 0x3fb6a8, sign: 'GLACIER HUT' },

@@ -33,6 +33,7 @@ export function applyResult(save: SaveData, course: CourseDef, event: EventDef |
 
   const base = r.failed ? COIN.fail : COIN.finish;
   coins += base; lines.push({ label: r.failed ? 'Run attempted' : 'Run complete', value: `+${base}` });
+  if (r.coins > 0) { coins += r.coins; lines.push({ label: `Coins collected ×${r.coins}`, value: `+${r.coins}` }); }
   const sc = Math.min(COIN.scoreCap, Math.floor(r.score / COIN.scoreDiv));
   if (sc > 0) { coins += sc; lines.push({ label: `Style (${r.score.toLocaleString('en-US')} pts)`, value: `+${sc}` }); }
 

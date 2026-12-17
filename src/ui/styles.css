@@ -44,7 +44,8 @@ kbd {
 #game, #game canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
 /* ---------- Full-screen overlays ---------- */
-#vig, #danger, #speedLines, #flowGlow, #fade { position: fixed; inset: 0; pointer-events: none; }
+#vig, #danger, #speedLines, #flowGlow, #fade, #flash { position: fixed; inset: 0; pointer-events: none; }
+#flash { background: radial-gradient(ellipse at 50% 55%, rgba(255, 255, 255, .25) 20%, #fff 100%); opacity: 0; z-index: 5; }
 #vig { background: radial-gradient(ellipse at 50% 55%, transparent 58%, rgba(20, 26, 50, .32) 100%); }
 #danger { opacity: 0; background: radial-gradient(ellipse at 50% 50%, transparent 45%, rgba(255, 70, 60, .55) 100%); transition: opacity .2s; }
 #speedLines {
@@ -123,8 +124,28 @@ kbd {
 #comboBarW { margin: 6px auto 0; width: 200px; height: 8px; border-radius: 6px; background: rgba(27, 36, 64, .55); border: 2px solid var(--ink); overflow: hidden; }
 #comboBar { height: 100%; background: linear-gradient(90deg, var(--sun), var(--coral)); transform-origin: left; }
 
-#airInfo { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); }
+/* The spin gamble: a ring round the skier that empties as touchdown nears, and the rotation you are building. */
+#airInfo { position: absolute; left: 50%; top: 52%; width: 0; height: 0; }
+#landRing { position: absolute; left: -76px; top: -76px; width: 152px; height: 152px; transform: rotate(-90deg); overflow: visible; }
+#landRing circle { fill: none; stroke-width: 7; }
+#landRing .trk { stroke: rgba(27, 36, 64, .35); }
+#landArc { stroke: #fff; stroke-linecap: round; stroke-dasharray: 326.7; filter: drop-shadow(0 0 3px rgba(27, 36, 64, .8)); transition: stroke .1s; }
+#airInfo.warn #landArc { stroke: var(--sun); }
+#airInfo.danger #landArc { stroke: var(--coral); animation: blink .16s infinite alternate; }
+#airInfo.hold #landRing { display: none; }
+#airTxt { position: absolute; left: -120px; width: 240px; bottom: 82px; text-align: center; }
 #airSpin { font: 400 54px/1 var(--display); color: var(--sun); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 5px 0 var(--ink); }
+#airMult { font: 400 30px/1 var(--display); color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); }
+#airMult:empty, #airSpin:empty { display: none; }
+#airWarn { display: none; margin-top: 2px; font: 400 26px/1 var(--display); color: var(--coral); -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; }
+#airInfo.warn #airWarn, #airInfo.danger #airWarn { display: block; }
+#airInfo.danger #airWarn { animation: blink .16s infinite alternate; }
+@keyframes blink { to { opacity: .35; } }
+#alt { margin-top: 6px; font: 400 16px/1 var(--display); color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
+#surfChip { font: 400 18px/1 var(--display); padding: 6px 12px; letter-spacing: .05em; }
+#surfChip.ice { background: #c9efff; color: #1f6f9a; }
+#surfChip.powder { background: #fff; color: #5a63a8; }
+#coinChip { font: 400 20px/1 var(--display); gap: 6px; }
 
 #callout { position: absolute; left: 0; right: 0; top: 24%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .co {
@@ -198,25 +219,25 @@ kbd {
   /* Keep the course progress bar between the two button columns. */
   #progress { left: calc(110px + var(--safe-l)); right: calc(132px + var(--safe-r)); width: auto; }
 }
-/* "Tap sides" touch scheme: no button columns, the whole screen is the controller. */
+/* "Hold" touch scheme: no button columns, the whole screen is the controller. */
 @media (pointer: coarse) {
-  body[data-touch=taps] #touch .tcol { display: none; }
-  body[data-touch=taps] #hudBL { bottom: calc(30px + var(--safe-b)); }
-  body[data-touch=taps] #progress { left: calc(50% - min(300px, 34vw)); right: auto; width: min(600px, 68vw); }
+  body[data-touch=hold] #touch .tcol { display: none; }
+  body[data-touch=hold] #hudBL { bottom: calc(30px + var(--safe-b)); }
+  body[data-touch=hold] #progress { left: calc(50% - min(300px, 34vw)); right: auto; width: min(600px, 68vw); }
   #ripples { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
   .rip { position: absolute; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; border: 4px solid var(--teal); opacity: .9; animation: rip .42s ease-out forwards; }
   .rip.r { border-color: var(--coral); }
   .rip.j { width: 120px; height: 120px; margin: -60px 0 0 -60px; border-width: 6px; border-color: var(--sun); }
-  #tapHint { position: absolute; inset: 0; display: flex; pointer-events: none; animation: fadeUp .3s both; }
-  #tapHint.hidden { display: none; }
-  #tapHint .half {
+  #holdHint { position: absolute; inset: 0; display: flex; pointer-events: none; animation: fadeUp .3s both; }
+  #holdHint.hidden { display: none; }
+  #holdHint .half {
     flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     color: #fff; font: 400 44px/1 var(--display); -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink);
   }
-  #tapHint .half span { font: 700 14px var(--body); -webkit-text-stroke: 0; text-shadow: 0 1px 3px var(--ink); text-transform: uppercase; letter-spacing: .08em; }
-  #tapHint .half:first-child { background: linear-gradient(90deg, rgba(63, 182, 168, .28), transparent); border-right: 3px dashed rgba(255, 255, 255, .7); }
-  #tapHint .half:last-child { background: linear-gradient(270deg, rgba(255, 107, 91, .28), transparent); }
-  #tapHint .mid {
+  #holdHint .half span { font: 700 14px var(--body); -webkit-text-stroke: 0; text-shadow: 0 1px 3px var(--ink); text-transform: uppercase; letter-spacing: .08em; }
+  #holdHint .half:first-child { background: linear-gradient(90deg, rgba(63, 182, 168, .28), transparent); border-right: 3px dashed rgba(255, 255, 255, .7); }
+  #holdHint .half:last-child { background: linear-gradient(270deg, rgba(255, 107, 91, .28), transparent); }
+  #holdHint .mid {
     position: absolute; left: 50%; bottom: calc(22% + var(--safe-b)); transform: translateX(-50%); width: max-content; max-width: 86vw;
     padding: 10px 16px; border-radius: 14px; background: rgba(27, 36, 64, .82); color: #fff; text-align: center; font: 600 15px/1.45 var(--body);
   }
@@ -230,7 +251,7 @@ kbd {
   #touch button { height: 52px; }
   #touch button.big { width: 96px; height: 96px; }
   #hudBL { bottom: calc(160px + var(--safe-b)); }
-  body[data-touch=taps] #hudBL { bottom: calc(20px + var(--safe-b)); }
+  body[data-touch=hold] #hudBL { bottom: calc(20px + var(--safe-b)); }
 }
 
 /* ---------- Buttons ---------- */

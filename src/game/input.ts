@@ -1,27 +1,27 @@
 import { clamp } from '../core/math';
 import type { SkierInput } from '../sim/skier';
-import { TapControls } from './taps';
+import { HoldControls, type HoldMark } from './hold';
 
-export type TouchScheme = 'taps' | 'buttons';
+export type TouchScheme = 'hold' | 'buttons';
 
 export type Action = 'pause' | 'restart' | 'reset' | 'confirm' | 'back' | 'cam' | 'debug' | 'prev' | 'next';
 
 /**
  * Keyboard, gamepad and touch merged into one SkierInput, plus edge-triggered menu actions.
  * Digital steering is eased into an analog value by the skier sim itself.
- * Touch has two schemes: "taps" (tap screen sides to skate, both to jump; see taps.ts) and
- * "buttons" (drag to steer plus on-screen buttons).
+ * Touch has two schemes: "hold" (hold a screen side to carve, both to tuck, lift both to jump; see
+ * hold.ts) and "buttons" (drag to steer plus on-screen buttons).
  */
 export class Input {
-  readonly state: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false, stride: 0 };
-  readonly taps = new TapControls();
-  scheme: TouchScheme = 'taps';
-  /** Set by the game: accept screen taps as riding input (only while a run is on screen). */
-  tapsLive = false;
-  /** Set by the game: the player is in the air (taps then mean spin / grab / flip). */
+  readonly state: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false, drop: false };
+  readonly hold = new HoldControls();
+  scheme: TouchScheme = 'hold';
+  /** Set by the game: accept screen holds as riding input (only while a run is on screen). */
+  holdLive = false;
+  /** Set by the game: the player is in the air (holds then mean spin / flip). */
   airborne = false;
-  /** Called with each recognised tap for on-screen feedback. */
-  onTap: ((x: number, y: number, kind: 'stride' | 'jump' | null, side: number) => void) | null = null;
+  /** Called for each finger down and each pop, for on-screen feedback. */
+  onMark: ((m: HoldMark) => void) | null = null;
   private keys = new Set<string>();
   private actions: Action[] = [];
   private padPrev: boolean[] = [];
@@ -46,18 +46,16 @@ export class Input {
     addEventListener('keyup', e => this.keys.delete(e.code));
     addEventListener('blur', () => this.clear());
 
-    // Touch, "taps" scheme: listen on the window so fingers landing on HUD text still count.
-    const riding = (e: PointerEvent) => this.scheme === 'taps' && this.tapsLive && e.pointerType !== 'mouse'
+    // Touch, "hold" scheme: listen on the window so fingers landing on HUD text still count.
+    const riding = (e: PointerEvent) => this.scheme === 'hold' && this.holdLive && e.pointerType !== 'mouse'
       && !(e.target instanceof Element && e.target.closest('button, dialog, .screen'));
     addEventListener('pointerdown', e => {
       if (!riding(e)) return;
       this.onAny?.(); this.lastDevice = 'touch';
-      const side = e.clientX < innerWidth / 2 ? 1 : -1;
-      const kind = this.taps.down(e.pointerId, e.clientX, e.clientY, e.timeStamp / 1000, innerWidth);
-      this.onTap?.(e.clientX, e.clientY, kind, side);
+      this.hold.down(e.pointerId, e.clientX, e.clientY, e.timeStamp / 1000, innerWidth);
     });
-    addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') this.taps.move(e.pointerId, e.clientY); });
-    const lift = (e: PointerEvent) => { if (e.pointerType !== 'mouse') this.taps.up(e.pointerId); };
+    addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') this.hold.move(e.pointerId, e.clientY); });
+    const lift = (e: PointerEvent) => { if (e.pointerType !== 'mouse') this.hold.up(e.pointerId, e.timeStamp / 1000); };
     addEventListener('pointerup', lift); addEventListener('pointercancel', lift);
 
     // Touch, "buttons" scheme: drag anywhere on the canvas to steer; buttons for the rest.
@@ -81,14 +79,7 @@ export class Input {
     }
   }
 
-  clear(): void { this.keys.clear(); this.touchBtns.clear(); this.touchSteer = 0; this.touchId = null; this.taps.clear(); this.state.stride = 0; }
-
-  /** A sim step has applied the current stride: move on to the next queued one. */
-  consumeStride(): void {
-    if (!this.state.stride) return;
-    this.taps.takeStride();
-    this.state.stride = this.taps.peekStride();
-  }
+  clear(): void { this.keys.clear(); this.touchBtns.clear(); this.touchSteer = 0; this.touchId = null; this.hold.clear(); this.state.drop = true; }
 
   /** Drain queued menu actions. */
   takeActions(): Action[] { const a = this.actions; this.actions = []; return a; }
@@ -100,12 +91,14 @@ export class Input {
     let up = k.has('KeyW') || k.has('ArrowUp'), down = k.has('KeyS') || k.has('ArrowDown');
     let jump = k.has('Space'), grab = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyJ') || k.has('KeyK');
     if (this.touchId !== null && Math.abs(this.touchSteer) > 0.08) steer = -this.touchSteer;
-    if (this.scheme === 'taps') {
-      const T = this.taps.sample(performance.now() / 1000, this.airborne);
-      if (T.steer) steer = T.steer;
-      up ||= T.up; down ||= T.down; jump ||= T.jump; grab ||= T.grab;
+    let drop = false;
+    if (this.scheme === 'hold') {
+      const H = this.hold.sample(performance.now() / 1000, this.airborne);
+      if (H.steer) steer = H.steer;
+      up ||= H.up; down ||= H.down; jump ||= H.jump; grab ||= H.grab; drop = H.drop;
+      for (const m of this.hold.marks) this.onMark?.(m);
+      this.hold.marks.length = 0;
     }
-    S.stride = this.taps.peekStride();
     if (this.touchBtns.has('tuck')) up = true;
     if (this.touchBtns.has('brake')) down = true;
     if (this.touchBtns.has('jump')) jump = true;
@@ -131,7 +124,10 @@ export class Input {
       this.padPrev = gp.buttons.map(b => b.pressed);
       break;
     }
-    S.steer = steer; S.up = up; S.down = down; S.jump = jump; S.grab = grab;
+    S.steer = steer; S.up = up; S.down = down; S.jump = jump; S.grab = grab; S.drop = drop || !!S.drop && !jump;
     return S;
   }
+
+  /** The sim has seen this frame's input: one-shot flags are spent. */
+  consumed(): void { this.state.drop = false; }
 }

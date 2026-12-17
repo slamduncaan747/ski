@@ -47,7 +47,15 @@ export type TerrainFeature =
   /** Frozen lake: flattened and icy. */
   | { kind: 'lake'; lx: number; z: number; r: number }
   /** Flat building pad. */
-  | { kind: 'pad'; lx: number; z: number; r: number; edge: number };
+  | { kind: 'pad'; lx: number; z: number; r: number; edge: number }
+  /** Hard-packed ice on the piste: fast, slippery and loud. Elliptical, `rz` along the run. */
+  | { kind: 'ice'; lx: number; z: number; r: number; rz?: number }
+  /**
+   * The run splits around a forested ridge between z0 and z1: a wide groomed lane on one side, a tight
+   * icy chute on the other (`chute` is the side, +1 = +x). The groomed lane swings `split` metres off the
+   * centreline; the chute stays nearer the fall line (`chuteSplit`, default 55% of split), so it is the faster line.
+   */
+  | { kind: 'fork'; z0: number; z1: number; split: number; chute: 1 | -1; chuteSplit?: number; ridge?: number; laneW?: number; chuteW?: number; prize?: 'gate' | 'chest' };
 
 export interface KickerDef { lx: number; z: number; h: number; hw?: number; len?: number }
 export interface RailDef { lx: number; z: number; len: number; h: number; kind: 'rail' | 'box' | 'log' }
@@ -94,6 +102,8 @@ export interface RivalDef {
   /** Lateral line preference. */
   line: number;
   yeti?: boolean;
+  /** 0..1 appetite for risk: takes the chute at forks when >= 0.5. */
+  risk?: number;
 }
 
 export type EventKind = 'tutorial' | 'race' | 'rivals' | 'slalom' | 'trick' | 'collect' | 'avalanche';
@@ -117,6 +127,22 @@ export interface EventDef {
   ghost?: boolean;
 }
 
+/** A named stretch of the mountain. Each zone runs from its `z` to the next zone's. */
+export interface ZoneDef {
+  z: number;
+  name: string;
+  /** Whiteout: the fog closes in and glowing trail markers show the way. */
+  whiteout?: boolean;
+  /** An avalanche releases behind you as you enter and chases you to the end of the zone. */
+  avalanche?: { pace: number; head: number };
+  /** Forest density multiplier. */
+  trees?: number;
+  /** Extra falling snow, 0..1. */
+  snow?: number;
+  /** 0..1: an exposed ridge where the mountain falls away either side, instead of a valley. */
+  open?: number;
+}
+
 export interface CourseDef {
   id: string;
   name: string;
@@ -135,8 +161,8 @@ export interface CourseDef {
   marker: number;
   /** Half-width of the groomed piste. */
   pisteW: number;
-  /** Valley walls: half-width, wobble amplitude, wobble frequency. */
-  wall: { w: number; amp: number; freq: number };
+  /** Valley walls: half-width, wobble amplitude, wobble frequency, and how high they rise (multiplier, default 1). */
+  wall: { w: number; amp: number; freq: number; h?: number };
   /** Natural bumpiness (metres). */
   bumps: number;
   features: TerrainFeature[];
@@ -151,4 +177,8 @@ export interface CourseDef {
   /** Hidden golden goggles. */
   secret: { lx: number; z: number };
   events: EventDef[];
+  /** Altitude of the start gate in metres (for the HUD readout). */
+  alt?: number;
+  /** Named stretches of the mountain, in order. */
+  zones?: ZoneDef[];
 }

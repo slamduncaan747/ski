@@ -8,8 +8,8 @@ export interface Settings {
   quality: Quality;
   shake: boolean;
   fps: boolean;
-  /** Touch controls: tap screen sides to skate (default) or the classic drag + buttons. */
-  touch: 'taps' | 'buttons';
+  /** Touch controls: hold the screen sides to carve (default) or the classic drag + buttons. */
+  touch: 'hold' | 'buttons';
 }
 
 export interface SaveData {
@@ -31,20 +31,25 @@ export interface SaveData {
   seenIntro: boolean;
   /** Course shown behind the menus and used by title-screen Free Ride. */
   lastCourse: string;
+  /** Course-layout revision the bests and ghosts were set on; older ones are cleared on load. */
+  content: number;
 }
 
 export const SAVE_KEY = 'alpine-apex-v2';
 const LEGACY_KEY = 'alpine-apex-slice-v1';
+/** Bump when course layouts change enough that old ghosts and best times no longer make sense. */
+export const CONTENT = 2;
 
 export function defaultSave(): SaveData {
   return {
     v: 2, coins: 0, stars: {}, best: {}, ghosts: {}, flakes: [], secrets: [], gaps: [],
     gear: { ski: 'rental', hat: 'bobble', jacket: 0 },
     owned: { skis: ['rental'], hats: ['bobble'] },
-    settings: { master: 0.8, music: 0.55, sfx: 0.9, cam: 'chase', quality: 'high', shake: true, fps: false, touch: 'taps' },
+    settings: { master: 0.8, music: 0.55, sfx: 0.9, cam: 'chase', quality: 'high', shake: true, fps: false, touch: 'hold' },
     stats: { runs: 0, tricks: 0, bestCombo: 0, nearMisses: 0, crashes: 0, yetiBeaten: false },
     seenIntro: false,
     lastCourse: 'bunny',
+    content: CONTENT,
   };
 }
 
@@ -58,11 +63,15 @@ export function loadSave(store: Store | null): SaveData {
     const raw = store.getItem(SAVE_KEY);
     if (raw) {
       const d = JSON.parse(raw) as Partial<SaveData>;
-      return {
+      const s: SaveData = {
         ...base, ...d,
         gear: { ...base.gear, ...d.gear }, owned: { ...base.owned, ...d.owned },
         settings: { ...base.settings, ...d.settings }, stats: { ...base.stats, ...d.stats },
       };
+      // The old tap-to-skate scheme became hold-to-carve.
+      if (s.settings.touch !== 'buttons') s.settings.touch = 'hold';
+      if ((d.content ?? 0) < CONTENT) { s.best = {}; s.ghosts = {}; s.content = CONTENT; }
+      return s;
     }
     const legacy = store.getItem(LEGACY_KEY);
     if (legacy) {

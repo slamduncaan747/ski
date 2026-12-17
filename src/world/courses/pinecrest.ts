@@ -9,6 +9,7 @@ export const PINECREST: CourseDef = {
   tagline: 'Thread the pines. Speed lives between the trees.',
   unlock: 3,
   seed: 23,
+  alt: 2240,
   theme: THEMES.midday,
   length: 1250,
   center: [[24, 0.0052, 0], [10, 0.015, 1.2]],
@@ -17,7 +18,14 @@ export const PINECREST: CourseDef = {
   pisteW: 26,
   wall: { w: 78, amp: 14, freq: 0.009 },
   bumps: 1.4,
+  zones: [
+    { z: 0, name: 'Pine Ridge' },
+    { z: 400, name: 'The Glades' },
+    { z: 940, name: 'Lodge Run' },
+  ],
   features: [
+    { kind: 'ice', lx: -6, z: 580, r: 9, rz: 30 },
+    { kind: 'ice', lx: 8, z: 1060, r: 8, rz: 26 },
     { kind: 'gully', lx: 42, z0: 420, z1: 650, w: 10, d: 6 },
     { kind: 'rollers', z0: 960, z1: 1040, spacing: 18, amp: 1.4, halfW: 22 },
     { kind: 'mound', lx: -20, z: 610, r: 6, h: 2.2, rz: 9 },

@@ -17,8 +17,8 @@ export interface SimOpts {
   skill?: number; tricks?: boolean; seed?: number; line?: number; maxTime?: number; ghost?: Float32Array | null;
   /** Casual-player model: never tucks (except to skate off the flats). */
   casual?: boolean;
-  /** Touch-tapper model: no tuck, alternate-side skating strides at this many taps per second instead. */
-  taps?: number;
+  /** Takes the chute at forks when >= 0.5. */
+  risk?: number;
 }
 
 /** Play an event (or free ride) start to finish with a bot at the controls. */
@@ -27,17 +27,13 @@ export function simulate(course: CourseDef, event: EventDef | null, o: SimOpts =
   const run = new Run(world, event, { stats: { speed: 1, turn: 1, pop: 1, spin: 1 }, ghost: o.ghost ?? null });
   const wantsTricks = o.tricks ?? (event?.kind === 'trick' || event?.kind === 'tutorial' || event?.kind === 'collect' || !event);
   const bot = new Bot(world, {
-    skill: o.skill ?? 0.9, line: o.line ?? 0, tricks: wantsTricks, seed: o.seed ?? 1,
+    skill: o.skill ?? 0.9, line: o.line ?? 0, tricks: wantsTricks, seed: o.seed ?? 1, risk: o.risk,
     gates: run.gates.length ? run.gates : undefined, pickups: run.tokens.length ? run.tokens : undefined,
   });
   const dt = 1 / 60, max = (o.maxTime ?? 200) / dt;
-  const every = o.taps ? Math.max(1, Math.round(1 / (o.taps * dt))) : 0;
-  let side = 1;
   for (let i = 0; i < max && !run.done; i++) {
     const inp = bot.think(run.player, dt);
     if (o.casual && run.player.speed > 5) inp.up = false;
-    inp.stride = 0;
-    if (every) { inp.up = false; if (i % every === 0) { inp.stride = side; side = -side; } }
     run.tick(dt, inp);
     run.events.length = 0;
   }

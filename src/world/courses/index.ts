@@ -3,9 +3,10 @@ import { APEX } from './apex';
 import { BUNNY } from './bunny';
 import { GLACIER } from './glacier';
 import { PINECREST } from './pinecrest';
+import { SUMMIT } from './summit';
 import { SUNSET } from './sunset';
 
-export const COURSES: CourseDef[] = [BUNNY, PINECREST, SUNSET, GLACIER, APEX];
+export const COURSES: CourseDef[] = [BUNNY, SUMMIT, PINECREST, SUNSET, GLACIER, APEX];
 
 export function findEvent(id: string): { course: CourseDef; event: EventDef } | null {
   for (const course of COURSES) for (const event of course.events) if (event.id === id) return { course, event };

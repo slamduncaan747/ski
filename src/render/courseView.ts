@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, lerp, makeRng, smooth } from '../core/math';
+import { clamp, fbm, lerp, makeRng, smooth } from '../core/math';
 import type { CourseDef, PropDef } from '../world/types';
 import type { World } from '../world/world';
 import { disposeTree, textSign, toon } from './materials';
@@ -42,6 +42,9 @@ export class CourseView {
   private flags: THREE.Mesh[] = [];
   readonly goggles: THREE.Group;
   private glowMats: THREE.MeshToonMaterial[] = [];
+  private trail: THREE.InstancedMesh | null = null;
+  /** Forest bands: full trees near the camera, cheap silhouettes further out. */
+  private lod: { z0: number; z1: number; reach: number; near: THREE.Object3D[]; far: THREE.Object3D; on: boolean }[] = [];
   private rnd: () => number;
 
   constructor(world: World, scene: THREE.Scene) {
@@ -49,6 +52,7 @@ export class CourseView {
     this.rnd = makeRng(world.def.seed * 13 + 1);
     scene.add(this.root);
     this.buildTerrain();
+    this.buildValley();
     this.buildForest();
     this.buildBackdrop();
     this.buildFeatures();
@@ -86,24 +90,26 @@ export class CourseView {
       const pos = new Float32Array(rows * cols * 3), col = new Float32Array(rows * cols * 3), uv = new Float32Array(rows * cols * 2);
       let pi = 0, ui = 0;
       for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
-        const x = T.x0 + q * STEP, z = zs + r * STEP, h = T.heightAt(x, z), lx = x - T.cx(z), alx = Math.abs(lx);
+        const x = T.x0 + q * STEP, z = zs + r * STEP, h = T.heightAt(x, z), pd = T.pisteDist(x, z);
         const gx = (T.heightAt(x + 2, z) - T.heightAt(x - 2, z)) / 4, gz = (T.heightAt(x, z + 2) - T.heightAt(x, z - 2)) / 4, s = Math.hypot(gx, gz);
         pos[pi] = x; pos[pi + 1] = h; pos[pi + 2] = z;
-        const groomed = alx < d.pisteW + 2 && s < 0.6;
+        const groomed = pd < 2 && s < 0.6;
         uv[ui++] = groomed ? x / 9 : 0.06; uv[ui++] = z / 9;
         const nl = Math.hypot(gx, 1, gz), ndl = (-gx * sun.x + sun.y - gz * sun.z) / nl;
         const cav = (T.heightAt(x + 6, z) + T.heightAt(x - 6, z) + T.heightAt(x, z + 6) + T.heightAt(x, z - 6)) / 4 - h;
         c.copy(snowW).lerp(snowB, clamp(0.3 - ndl * 0.42 + cav * 0.07 + Math.sin(x * 0.05) * Math.sin(z * 0.04) * 0.05, 0, 0.7));
         c.lerp(snowSun, clamp((ndl - 0.62) * 1.8, 0, 0.45));
         // Piste edge: a soft blue band makes the run's boundary readable at speed.
-        const edge = smooth((alx - d.pisteW + 1) / 3) * (1 - smooth((alx - d.pisteW - 5) / 6));
-        c.lerp(snowB, edge * 0.28 + smooth((alx - d.pisteW) / 30) * 0.12);
+        const edge = smooth((pd + 1) / 3) * (1 - smooth((pd - 5) / 6));
+        c.lerp(snowB, edge * 0.28 + smooth(pd / 30) * 0.12);
         if (s > 0.8) {
           const band = 0.5 + 0.5 * Math.sin(h * 0.07 + Math.sin(x * 0.021 + z * 0.008) * 1.6);
           const rk = smooth((s - 0.8) / 0.5) * clamp(0.35 + 0.65 * Math.abs(Math.sin(x * 0.031 + z * 0.017) * Math.sin(z * 0.023 - h * 0.05)), 0, 1);
           c.lerp(band > 0.5 ? rockB : rockA, rk * 0.85);
         }
         if (T.onLake(x, z)) c.copy(ice).lerp(iceW, 0.5 + 0.5 * Math.sin(x * 0.3 + z * 0.11) * Math.sin(z * 0.23));
+        else if (T.onIce(x, z)) c.lerp(ice, 0.38 + 0.14 * Math.sin(x * 0.5 + z * 0.09)).lerp(iceW, 0.25 * (0.5 + 0.5 * Math.sin(z * 0.31 - x * 0.2))); // packed ice: a glossy blue sheen
+        void d;
         col[pi] = c.r; col[pi + 1] = c.g; col[pi + 2] = c.b;
         pi += 3;
       }
@@ -116,6 +122,66 @@ export class CourseView {
       g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
       const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.userData.noMerge = true; this.root.add(m);
     }
+  }
+
+  // ---------- Far valley ----------
+  /**
+   * Low-res land beyond the playable grid, flush with its edges, falling away to a valley floor far below.
+   * Without it an open ridge shows the end of the world; with it the run sits high on a real mountain.
+   */
+  private buildValley(): void {
+    const T = this.world.terrain, th = this.def.theme, seed = this.def.seed, STEP = 40, X = 1600;
+    const zEnd = T.z0 + 2 * Math.floor((T.z1 - 1 - T.z0) / 2);
+    // Axis samples: coarse outside the grid, finer along it so the seam follows the terrain's edge, and exactly on the edge.
+    const axis = (a: number, b: number, lo: number, hi: number): number[] => {
+      const out: number[] = [];
+      for (let v = a - STEP; v > lo - STEP; v -= STEP) out.unshift(v);
+      for (let v = a; v < b - 10; v += 20) out.push(v);
+      out.push(b);
+      for (let v = b + STEP; v < hi + STEP; v += STEP) out.push(v);
+      return out;
+    };
+    const xs = axis(T.x0, T.x1, -X, X), zs = axis(T.z0, zEnd, T.z0 - 900, zEnd + 1400), nx = xs.length, nz = zs.length;
+    const treeY = T.profAt(this.def.length) + 60;
+    const far = (x: number, z: number): number => {
+      const zc = clamp(z, T.z0, zEnd);
+      const b = T.profAt(zc) - 300 + Math.max(0, T.z0 - z) * 0.35 - Math.max(0, z - zEnd) * 0.12;
+      return b + 170 * fbm(x / 520, z / 520, 3, seed + 5) + 55 * fbm(x / 140, z / 140, 2, seed + 9);
+    };
+    const H = new Float32Array(nx * nz);
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const x = xs[i], z = zs[k], xc = clamp(x, T.x0, T.x1), zc = clamp(z, T.z0, zEnd);
+      const dd = Math.hypot(x - xc, z - zc);
+      H[i + k * nx] = dd < 0.01 ? T.heightAt(x, z) : lerp(T.heightAt(xc, zc), far(x, z), smooth(dd / 420));
+    }
+    const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), c = new THREE.Color();
+    const snowW = new THREE.Color(th.snowLit), snowB = new THREE.Color(th.snowShade), rockA = new THREE.Color(th.rock[0]), rockB = new THREE.Color(th.rock[1]);
+    const forest = new THREE.Color(th.pine[1]).lerp(snowB, 0.3), sun = new THREE.Vector3(...th.sunDir).normalize();
+    for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
+      const j = i + k * nx, x = xs[i], z = zs[k], h = H[j];
+      const i0 = Math.max(0, i - 1), i1 = Math.min(nx - 1, i + 1), k0 = Math.max(0, k - 1), k1 = Math.min(nz - 1, k + 1);
+      const gx = (H[i1 + k * nx] - H[i0 + k * nx]) / Math.max(1, xs[i1] - xs[i0]), gz = (H[i + k1 * nx] - H[i + k0 * nx]) / Math.max(1, zs[k1] - zs[k0]);
+      const s = Math.hypot(gx, gz), ndl = (-gx * sun.x + sun.y - gz * sun.z) / Math.hypot(gx, 1, gz);
+      c.copy(snowW).lerp(snowB, clamp(0.32 - ndl * 0.4, 0, 0.7));
+      if (s > 0.7) c.lerp(Math.sin(h * 0.05 + x * 0.01) > 0 ? rockA : rockB, smooth((s - 0.7) / 0.5) * 0.8);
+      const woods = smooth((treeY - h) / 140) * (fbm(x / 110, z / 110, 2, seed + 3) > -0.15 ? 0.75 : 0.25);
+      c.lerp(forest, woods * clamp(1.3 - s, 0, 1));
+      pos[j * 3] = x; pos[j * 3 + 1] = h; pos[j * 3 + 2] = z;
+      col[j * 3] = c.r; col[j * 3 + 1] = c.g; col[j * 3 + 2] = c.b;
+    }
+    // Quads inside the playable grid are skipped: the real terrain covers them.
+    const idx: number[] = [], inX = (i: number) => xs[i] >= T.x0 && xs[i + 1] <= T.x1, inZ = (k: number) => zs[k] >= T.z0 && zs[k + 1] <= zEnd;
+    for (let k = 0; k < nz - 1; k++) for (let i = 0; i < nx - 1; i++) {
+      if (inX(i) && inZ(k)) continue;
+      const a = i + k * nx, b = a + 1, dd = a + nx, e = dd + 1;
+      idx.push(a, dd, b, b, dd, e);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true }));
+    m.userData.noMerge = true; this.root.add(m);
   }
 
   // ---------- Forest ----------
@@ -143,23 +209,54 @@ export class CourseView {
     return geo;
   }
 
+  /** Distant spruce: two stacked cones, ~20 triangles, same silhouette and colours as the full tree. */
+  private spruceFarGeo(): THREE.BufferGeometry {
+    const th = this.def.theme, P: number[] = [], Cc: number[] = [];
+    const green = new THREE.Color(th.pine[0]), dark = new THREE.Color(th.pine[1]), snow = new THREE.Color(0xf2f5fb), c = new THREE.Color();
+    for (const [r, h, y0, sn] of [[0.5, 0.55, 0.38, 0.25], [0.3, 0.45, 0.72, 0.5]]) {
+      const g = new THREE.ConeGeometry(r, h, 6, 1, true).toNonIndexed(), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i), up = (y + h / 2) / h;
+        P.push(p.getX(i), y + y0, p.getZ(i));
+        c.copy(dark).lerp(green, up * 0.9).lerp(snow, up * sn); Cc.push(c.r, c.g, c.b);
+      }
+      g.dispose();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   private buildForest(): void {
     const W = this.world, BAND = 140, tmp = new THREE.Object3D(), rnd = makeRng(this.def.seed + 99);
     const coneGeo = this.spruceGeo(), trunkGeo = new THREE.CylinderGeometry(0.5, 0.6, 1, 6), rockGeo = new THREE.DodecahedronGeometry(1, 1);
     const coneMat = toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }), plain = toon(0xffffff, {}, true);
     const bands = new Map<number, typeof W.trees>();
-    for (const t of W.trees) { const k = Math.floor(t.z / BAND); let l = bands.get(k); if (!l) bands.set(k, l = []); l.push(t); }
+    // Bands along the run, split into the trees lining it and the ones up on the walls (odd keys), which drop to
+    // silhouettes sooner.
+    for (const t of W.trees) {
+      const k = Math.floor(t.z / BAND) * 2 + (Math.abs(t.x - W.cx(t.z)) > 55 ? 1 : 0);
+      let l = bands.get(k); if (!l) bands.set(k, l = []); l.push(t);
+    }
     const tints = [0xffffff, 0xf0f4ee, 0xe2ebe4, 0xf6f2ea, 0xdfe6e8].map(c => new THREE.Color(c)), larch = new THREE.Color(0xd8c7a0), bark = new THREE.Color(0x4a3527);
-    for (const list of bands.values()) {
+    const farGeo = this.spruceFarGeo();
+    for (const [k, list] of bands) {
       const cones = new THREE.InstancedMesh(coneGeo, coneMat, list.length), trunks = new THREE.InstancedMesh(trunkGeo, plain, list.length);
+      const far = new THREE.InstancedMesh(farGeo, coneMat, list.length);
       list.forEach((t, i) => {
-        const ht = (9 + rnd() * 4) * t.s, wd = ht * (0.42 + rnd() * 0.1);
+        const ht = (9 + rnd() * 4) * t.s, wd = ht * (0.42 + rnd() * 0.1), tint = t.larch ? larch : tints[Math.floor(rnd() * tints.length)];
         tmp.position.set(t.x, t.y + 0.2 * t.s, t.z); tmp.scale.set(wd, ht, wd); tmp.rotation.set((rnd() - 0.5) * 0.04, rnd() * 6, (rnd() - 0.5) * 0.04); tmp.updateMatrix();
-        cones.setMatrixAt(i, tmp.matrix); cones.setColorAt(i, t.larch ? larch : tints[Math.floor(rnd() * tints.length)]);
+        cones.setMatrixAt(i, tmp.matrix); cones.setColorAt(i, tint);
+        far.setMatrixAt(i, tmp.matrix); far.setColorAt(i, tint);
         tmp.position.set(t.x, t.y + t.s, t.z); tmp.scale.set(0.32 * t.s, 2 * t.s, 0.32 * t.s); tmp.rotation.set(0, 0, 0); tmp.updateMatrix();
         trunks.setMatrixAt(i, tmp.matrix); trunks.setColorAt(i, bark);
       });
       for (const im of [cones, trunks]) { im.castShadow = im.receiveShadow = true; im.computeBoundingSphere(); this.root.add(im); }
+      far.computeBoundingSphere(); far.visible = false; this.root.add(far);
+      const z0 = Math.floor(k / 2) * BAND;
+      this.lod.push({ z0, z1: z0 + BAND, reach: k % 2 ? 110 : 250, near: [cones, trunks], far, on: true });
     }
     if (W.rocks.length) {
       const rocks = new THREE.InstancedMesh(rockGeo, plain, W.rocks.length * 2), rc = new THREE.Color(this.def.theme.rock[0]), sc = new THREE.Color(0xf4f6fa);
@@ -190,9 +287,12 @@ export class CourseView {
       g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
       return g;
     };
-    const mid = this.def.length / 2;
+    // A course that starts on an open summit looks across at its neighbours, not up at them.
+    const mid = this.def.length / 2, tall = (this.def.zones?.[0]?.open ?? 0) > 0.5 ? 0.6 : 1;
     for (let i = 0; i < 26; i++) {
-      const a = (i / 26) * Math.PI * 2 + rnd() * 0.2, R = 1150 + rnd() * 1100, hgt = 560 + rnd() * 900, rad = 320 + rnd() * 320;
+      const a = (i / 26) * Math.PI * 2 + rnd() * 0.2, hgt = (560 + rnd() * 900) * tall, rad = 320 + rnd() * 320;
+      // Keep each peak's foot well clear of the run.
+      const R = Math.max(1150 + rnd() * 1100, rad * 1.75 + 600);
       const x = Math.cos(a) * R, z = mid + Math.sin(a) * R * 1.25, base = T.profAt(clamp(z, T.z0, T.z1)) - 240;
       const m = new THREE.Mesh(peak(rad * 1.3, hgt, rnd() * 10), peakMat); m.position.set(x, base + hgt / 2, z); m.rotation.y = rnd() * 3;
       this.root.add(m);
@@ -225,7 +325,7 @@ export class CourseView {
       const geo = new THREE.BoxGeometry(k.hw * 2, 1, k.len, 1, 1, 12), p = geo.attributes.position;
       for (let i = 0; i < p.count; i++) {
         const wx = k.x + p.getX(i), wz = k.z + p.getZ(i), t = (p.getZ(i) + k.len / 2) / k.len;
-        p.setXYZ(i, wx, this.h(wx, wz) + (p.getY(i) > 0 ? k.h * Math.pow(t, 1.7) + 0.05 : -0.8), wz);
+        p.setXYZ(i, wx, this.h(wx, wz) + (p.getY(i) > 0 ? k.h * Math.pow(Math.max(0, t), 1.7) + 0.05 : -0.8), wz);
       }
       geo.computeVertexNormals();
       const m = new THREE.Mesh(geo, [side, side, top, side, side, side]); m.castShadow = m.receiveShadow = true; this.root.add(m);
@@ -243,24 +343,62 @@ export class CourseView {
   }
 
   private buildMarkers(): void {
-    const d = this.def, T = this.world.terrain, list: [number, number][] = [];
-    for (let z = 20; z < d.length - 20; z += 26) for (const s of [-1, 1]) {
-      const x = T.cx(z) + s * (d.pisteW + 3);
-      if (this.world.near(x, z, 1.5).length) continue;
-      list.push([x, z]);
+    const d = this.def, T = this.world.terrain, list: [number, number][] = [], black: [number, number][] = [], trail: [number, number][] = [];
+    const add = (to: [number, number][], x: number, z: number) => { if (!this.world.near(x, z, 1.5).length) to.push([x, z]); };
+    for (let z = 20; z < d.length - 20; z += 26) {
+      const c = T.cx(z), fk = T.forkAt(z);
+      if (fk && fk.f > 0.3) {
+        // Split run: blue (or the course colour) down the groomed lane, black poles down the chute.
+        for (const s of [-1, 1]) { add(list, c + fk.groom + s * (fk.groomW + 2), z); add(black, c + fk.chute + s * (fk.chuteW + 1.2), z); }
+      } else for (const s of [-1, 1]) add(list, c + s * (d.pisteW + 3), z);
     }
-    const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 1.8, 5), toon(d.marker), list.length);
-    const tip = new THREE.InstancedMesh(new THREE.BoxGeometry(0.17, 0.35, 0.17), toon(0xff7a3d), list.length);
+    // Whiteout zones: glowing poles every few metres, the only thing you can see when the cloud comes in.
+    for (const zn of d.zones ?? []) if (zn.whiteout) {
+      const z1 = (d.zones!.find(q => q.z > zn.z)?.z ?? d.length) + 20;
+      for (let z = zn.z - 20; z < z1; z += 11) {
+        const c = T.cx(z), fk = T.forkAt(z);
+        if (fk && fk.f > 0.3) for (const s of [-1, 1]) { trail.push([c + fk.groom + s * (fk.groomW + 1), z]); trail.push([c + fk.chute + s * (fk.chuteW + 0.8), z]); }
+        else for (const s of [-1, 1]) trail.push([c + s * (d.pisteW + 1), z]);
+      }
+    }
     const tmp = new THREE.Object3D();
-    list.forEach(([x, z], i) => {
-      const y = this.h(x, z);
-      tmp.position.set(x, y + 0.9, z); tmp.updateMatrix(); pole.setMatrixAt(i, tmp.matrix);
-      tmp.position.set(x, y + 1.85, z); tmp.updateMatrix(); tip.setMatrixAt(i, tmp.matrix);
-    });
-    for (const im of [pole, tip]) { im.castShadow = true; im.computeBoundingSphere(); this.root.add(im); }
+    const poles = (pts: [number, number][], pc: number, tc: number) => {
+      if (!pts.length) return;
+      const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 1.8, 5), toon(pc), pts.length);
+      const tip = new THREE.InstancedMesh(new THREE.BoxGeometry(0.17, 0.35, 0.17), toon(tc), pts.length);
+      pts.forEach(([x, z], i) => {
+        const y = this.h(x, z);
+        tmp.position.set(x, y + 0.9, z); tmp.updateMatrix(); pole.setMatrixAt(i, tmp.matrix);
+        tmp.position.set(x, y + 1.85, z); tmp.updateMatrix(); tip.setMatrixAt(i, tmp.matrix);
+      });
+      for (const im of [pole, tip]) { im.castShadow = true; im.computeBoundingSphere(); this.root.add(im); }
+    };
+    poles(list, d.marker, 0xff7a3d);
+    poles(black, 0x1b2440, 0xffc23d);
+    if (trail.length) {
+      // Unfogged, self-lit beacons: they read through the whiteout.
+      const geo = new THREE.CylinderGeometry(0.16, 0.16, 2.6, 6), mat = new THREE.MeshBasicMaterial({ color: 0xff9a3d, fog: false, transparent: true, opacity: 0 });
+      const im = new THREE.InstancedMesh(geo, mat, trail.length);
+      trail.forEach(([x, z], i) => { tmp.position.set(x, this.h(x, z) + 1.3, z); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix); });
+      im.computeBoundingSphere(); im.userData.noMerge = true; im.visible = false;
+      this.trail = im; this.root.add(im);
+    }
+    // A sign where each fork splits.
+    for (const f of T.forks) {
+      const z = f.z0 + 18, x = T.cx(z), y = this.h(x, z);
+      const sg = textSign(f.chute > 0 ? '◀ CHUTE  ·  COINS ▶' : '◀ COINS  ·  CHUTE ▶', '#1b2440', 7, 1.1, '#ffc23d');
+      sg.position.set(x, y + 2.6, z); sg.rotation.y = Math.PI; this.root.add(sg);
+      for (const s of [-1, 1]) this.mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.6, 5), toon(0x2b2f4a), x + s * 2.6, y + 1.2, z);
+    }
   }
 
-  // ---------- Props ----------
+  /** Whiteout strength 0..1: the trail beacons fade in. */
+  setWhiteout(k: number): void {
+    if (!this.trail) return;
+    this.trail.visible = k > 0.02;
+    (this.trail.material as THREE.MeshBasicMaterial).opacity = Math.min(1, k * 1.4);
+  }
+
   private hut(x: number, z: number, s: number, ry: number, roofCol: number, sign?: string): void {
     const g = new THREE.Group(), y = this.h(x, z); g.position.set(x, y, z); g.rotation.y = ry; this.root.add(g);
     const glow = this.def.theme.glow;
@@ -354,7 +492,7 @@ export class CourseView {
           const rig = new SkierRig({ jacket: JACKETS[i % JACKETS.length], hat: HATS[i % HATS.length], ski: 0x3fb6a8 });
           const s = i % 2 ? 1 : -1, z = p.z0 + Math.floor(i / 2) * 5, x = T.cx(z) + s * (this.def.pisteW * 0.55 + (i % 3) * 1.5);
           rig.root.scale.setScalar(1.05); this.root.add(rig.root);
-          rig.pose({ x, y: this.h(x, z), z, heading: s > 0 ? -Math.PI / 2 : Math.PI / 2, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0.15, lean: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, push: 0 }, 1, (a, b) => this.h(a, b));
+          rig.pose({ x, y: this.h(x, z), z, heading: s > 0 ? -Math.PI / 2 : Math.PI / 2, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0.15, lean: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, sink: 0 }, 1, (a, b) => this.h(a, b));
           mergeStatic(rig.root);
           this.crowd.push({ rig, x, z, ph: i * 0.7 + rnd() });
         }
@@ -412,6 +550,13 @@ export class CourseView {
 
   /** Per-frame animation of ambient props. */
   update(t: number, dt: number, focusZ: number, penguins?: readonly { x: number; z: number; flop: number; a: number; fa: number }[]): void {
+    // Forest LOD: full trees from a little behind the camera to a band's reach ahead, silhouettes beyond.
+    for (const b of this.lod) {
+      const on = b.z0 - focusZ < b.reach && focusZ - b.z1 < 90;
+      if (on === b.on) continue;
+      b.on = on; b.far.visible = !on;
+      for (const o of b.near) o.visible = on;
+    }
     for (const c of this.clouds) { c.s.position.x += c.sp * dt; if (c.s.position.x > 3800) c.s.position.x = -3800; }
     if (this.lift) for (const c of this.chairs) {
       const u = (c.ph + t * 0.006) % 1, up = u < 0.5, s = up ? u * 2 : 2 - u * 2, [x, y, z] = this.liftP(s, up ? 2.6 : -2.6);

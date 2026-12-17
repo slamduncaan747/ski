@@ -1,24 +1,29 @@
 import { clamp, fmtInt, fmtTime } from '../core/math';
 import { Bot } from '../sim/bot';
 import { kickerFlight } from '../sim/flight';
+import { makeRng } from '../core/math';
 import { NO_INPUT, Skier, type SimEvent, type SkiStats, type SkierInput } from '../sim/skier';
-import type { CourseDef, EventDef, EventKind, RivalDef } from '../world/types';
+import type { CourseDef, EventDef, EventKind, RivalDef, ZoneDef } from '../world/types';
 import type { Gate, Kicker, Pickup, World } from '../world/world';
 import { Combo } from './combo';
-import { referenceRun, refSpeedAt, refZ } from './reference';
+import { referenceRun, refSpeedAt, refTimeAt, refZ } from './reference';
 import { GHOST_FIELDS, GHOST_HZ } from './save';
 import { Coach } from './tutorial';
 
 export type FeedbackStyle = 'good' | 'great' | 'bad' | 'info' | 'gap' | 'combo';
 export type SfxName =
   | 'pop' | 'grab' | 'land' | 'thud' | 'crash' | 'bonk' | 'gate' | 'miss' | 'cash' | 'flake' | 'token'
-  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'stride';
-export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn';
+  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'ice' | 'powder' | 'coin' | 'chest' | 'zone' | 'slide';
+export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn' | 'coin' | 'chest' | 'multi';
 export type RunEvent =
   | { k: 'callout'; text: string; style: FeedbackStyle; big?: boolean }
   | { k: 'banner'; title: string; sub?: string }
   | { k: 'sfx'; name: SfxName; arg?: number | string | boolean }
   | { k: 'shake'; a: number }
+  /** Presentation only: slow time to `scale` for `dur` seconds (near misses). */
+  | { k: 'slowmo'; scale: number; dur: number }
+  /** Presentation only: a white screen flash of strength `a`. */
+  | { k: 'flash'; a: number }
   | { k: 'fx'; type: FxType; x: number; y: number; z: number; who: number; a?: number };
 
 export type RunState = 'countdown' | 'running' | 'finished' | 'failed';
@@ -33,6 +38,12 @@ export interface Racer {
   /** Previous-tick pose for render interpolation. */
   prev: { x: number; y: number; z: number; heading: number; airSpin: number; airPitch: number; lean: number };
 }
+
+/** A fork's prize, sitting in the chute: a combo-doubling gate, or (rarely) a chest of coins. */
+export interface Prize { kind: 'gate' | 'chest'; x: number; y: number; z: number; w: number; got: boolean }
+
+/** A stretch of the run where an avalanche chases you (avalanche zones). */
+export interface Slide { z0: number; z1: number; t0: number; refT0: number; pace: number; head: number; done: boolean }
 
 export interface Penguin { id: number; cx: number; cz: number; r: number; a: number; sp: number; flop: number; fa: number; x: number; z: number; met: boolean }
 
@@ -57,6 +68,8 @@ export interface RunResult {
   flakes: string[];
   secret: boolean;
   penguins: number;
+  /** Coins picked up during the run (fork lanes, chests). */
+  coins: number;
   beatYeti: boolean;
   ghost: number[] | null;
 }
@@ -66,6 +79,8 @@ export interface RunOpts {
   ghost?: Float32Array | null;
   flakesTaken?: Set<string>;
   secretFound?: boolean;
+  /** Seeds per-run variety (which forks hide a chest). */
+  seed?: number;
 }
 
 const COUNTDOWN = 3.4;
@@ -105,6 +120,17 @@ export class Run {
   secretGot = false;
   secretVisible: boolean;
   avalancheZ = -Infinity;
+  /** Coins along the groomed fork lanes, and the prizes in the chutes. */
+  readonly coins: Pickup[];
+  readonly prizes: Prize[] = [];
+  coinsGot = 0;
+  /** Index into course.zones of the zone the player is in (-1 before the first). */
+  zone = -1;
+  /** 0..1 whiteout strength, eased towards the current zone's. */
+  whiteout = 0;
+  /** The avalanche section in progress, if any. */
+  slide: Slide | null = null;
+  private forkSeen = new Set<number>();
   result: RunResult | null = null;
   ghostData: Float32Array | null;
   private ghostRec: number[] = [];
@@ -115,6 +141,9 @@ export class Run {
   private lastCount = 4;
   private pickupChain = 0;
   private pickupT = -9;
+  /** Near misses in quick succession chain for escalating rewards. */
+  nearChain = 0;
+  private nearT = -9;
   coachText: string | null = null;
   finishT = 0;
 
@@ -132,6 +161,14 @@ export class Run {
     const taken = opts.flakesTaken ?? new Set<string>();
     this.flakes = this.kind === 'freeride' ? world.resolvePickups(this.course.flakes, this.course.id, flight).map(p => ({ ...p, got: taken.has(p.key) })) : [];
     this.secretVisible = this.kind === 'freeride' && !opts.secretFound;
+    // Forks: steady coins down the groomed lane, a prize hidden in the chute.
+    const rnd = makeRng((opts.seed ?? 0) * 977 + 13), T0 = world.terrain;
+    this.coins = this.kind === 'tutorial' ? [] : world.forkCoins(this.course.id);
+    T0.forks.forEach((f, i) => {
+      const kind = f.prize ?? (rnd() < 0.34 ? 'chest' : 'gate'), z = (f.z0 + f.z1) / 2 + 12, x = T0.cx(z) + (T0.forkAt(z)?.chute ?? 0);
+      this.prizes.push({ kind, x, y: world.heightAt(x, z), z, w: (f.chuteW ?? 5) + 1, got: false });
+      void i;
+    });
     this.coach = this.kind === 'tutorial' ? new Coach() : null;
 
     const T = world.terrain;
@@ -142,22 +179,29 @@ export class Run {
     rivals.forEach((def, i) => {
       const sk = new Skier(world, { speed: 1, turn: 1, pop: 1, spin: 1 });
       sk.speedScale = def.pace;
-      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5 });
+      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5, risk: def.risk ?? (i % 2 ? 0.7 : 0.2) });
       const lx = lanes[i], z = -2.5;
       sk.reset(T.cx(z) + lx, z, T.fallYaw(z));
       this.racers.push({ id: i + 1, name: def.name, skier: sk, bot, def, finish: null, prev: pose(sk) });
     });
     const z0 = this.kind === 'freeride' ? -2 : -1;
     player.reset(T.cx(z0), z0, T.fallYaw(z0), this.kind === 'freeride' ? 4 : 0);
+    player.predict = true;
     for (const r of this.racers) { r.skier.locked = this.state === 'countdown'; r.prev = pose(r.skier); }
 
     for (const p of this.course.props) if (p.kind === 'penguins') for (let i = 0; i < p.n; i++) {
       this.penguins.push({ id: i, cx: T.cx(p.z) + p.lx, cz: p.z, r: p.r * (0.45 + (i / p.n) * 0.55), a: i * 2.1, sp: 0.25 + i * 0.06, flop: 0, fa: 0, x: 0, z: 0, met: false });
     }
     if (this.kind === 'avalanche') { this.ref = referenceRun(world); this.avalancheZ = -event!.avalanche!.head; }
+    else if (this.course.zones?.some(z => z.avalanche)) this.ref = referenceRun(world);
   }
 
   get player(): Skier { return this.racers[0].skier; }
+  /** Altitude of the player in metres, for the HUD. */
+  get altitude(): number { return (this.course.alt ?? 2000) + this.player.y; }
+  get zoneDef(): ZoneDef | null { return this.course.zones?.[this.zone] ?? null; }
+  /** An avalanche is on screen: the event's own, or a zone's. */
+  get avalancheLive(): boolean { return this.kind === 'avalanche' || (!!this.slide && !this.slide.done); }
   get done(): boolean { return this.state === 'finished' || this.state === 'failed'; }
   get raceTime(): number { return this.time + this.penalties; }
 
@@ -269,13 +313,15 @@ export class Run {
         this.emit({ k: 'fx', type: 'land', x: p.x, y: p.y, z: p.z, who: 0, a: e.impact });
         if (e.impact > 13) this.emit({ k: 'shake', a: Math.min(0.7, (e.impact - 13) * 0.05) });
         if (e.trick) {
-          const mul = e.quality === 'perfect' ? 1.25 : e.quality === 'sketchy' ? 0.5 : 1;
-          C.add(e.trick.name, e.trick.pts * mul);
+          const mul = e.quality === 'perfect' ? 1.25 : e.quality === 'sketchy' ? 0.5 : 1, rot = e.trick.rot;
+          // Greed pays: every full rotation lifts the combo multiplier on top of the trick itself.
+          C.add(e.trick.name, e.trick.pts * mul, 1 + rot);
           this.tricks++;
-          if (e.quality === 'perfect') this.say('PERFECT · ' + e.trick.name, 'great');
-          else if (e.quality === 'clean') this.say(e.trick.name, 'good');
-          else this.say('Sketchy ' + e.trick.name, 'bad');
-          p.addFlow(Math.max(0.05, e.trick.pts / 2600) + (e.quality === 'perfect' ? 0.08 : 0));
+          const bonus = rot ? `  +${rot + 1}×` : '';
+          if (e.quality === 'perfect') this.say('PERFECT · ' + e.trick.name + bonus, 'great', rot >= 2);
+          else if (e.quality === 'clean') this.say(e.trick.name + bonus, 'good', rot >= 2);
+          else this.say('Sketchy ' + e.trick.name + bonus, 'bad');
+          p.addFlow(Math.max(0.05, e.trick.pts / 2600) + (e.quality === 'perfect' ? 0.08 : 0) + rot * 0.04);
           this.sfx('land', e.quality);
         } else {
           C.extend(1.2);
@@ -285,9 +331,10 @@ export class Run {
         break;
       }
       case 'bail':
-        if (C.active) this.say('Combo lost', 'bad');
+        if (C.active) this.say(e.over ? `Combo lost · ${fmtInt(C.total)}` : 'Combo lost', 'bad');
         C.drop();
-        this.say(e.reason, 'bad', true);
+        this.nearChain = 0;
+        this.say(e.over ? 'OVER-ROTATED!' : e.reason, 'bad', true);
         this.sfx('crash'); this.emit({ k: 'shake', a: 1 }); this.crashes++;
         this.emit({ k: 'fx', type: 'bail', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
@@ -299,16 +346,33 @@ export class Run {
         C.add(e.trick.name, e.trick.pts); this.tricks++;
         this.say(e.trick.name, 'good'); p.addFlow(0.08);
         break;
-      case 'nearMiss':
-        C.add('Close Call', 75, false); this.nearMisses++;
-        this.say('Close call!', 'info'); p.addFlow(0.06); this.sfx('near');
+      case 'nearMiss': {
+        // Threading the needle: a slow-mo beat, a chime and a burst of speed. Chains escalate.
+        this.nearChain = p.t - this.nearT < 2.5 ? this.nearChain + 1 : 1; this.nearT = p.t;
+        const n = this.nearChain, razor = e.razor;
+        C.add(razor ? 'Razor' : 'Close Call', (razor ? 200 : 75) * Math.min(n, 5), razor || n % 3 === 0 ? 1 : 0);
+        C.extend(2);
+        this.nearMisses++;
+        this.say((razor ? 'RAZOR!' : 'Close call') + (n > 1 ? ` ×${n}` : ''), razor ? 'great' : 'info', razor && n > 1);
+        p.addFlow(razor ? 0.12 : 0.06);
+        this.sfx('near', n + (razor ? 100 : 0));
+        this.emit({ k: 'slowmo', scale: razor ? 0.25 : 0.45, dur: razor ? 0.16 : 0.1 });
+        this.emit({ k: 'flash', a: razor ? 0.5 : 0.22 });
         break;
-      case 'carve':
-        if (C.active && C.carves < 8) { C.carves++; C.add('Carve', 40, false); }
-        p.addFlow(0.012); this.sfx('carve');
+      }
+      case 'carve': {
+        if (C.active && C.carves < 10) { C.carves++; C.add('Carve', 25 + 35 * e.q, e.streak > 0 && e.streak % 4 === 0 ? 1 : 0); }
+        else if (C.active) C.extend(1.6);
+        if (e.streak >= 4 && e.streak % 4 === 0) this.say(`RHYTHM ×${e.streak}`, e.streak >= 8 ? 'great' : 'good');
+        p.addFlow(0.015 + 0.035 * e.q);
+        this.sfx('carve', e.q);
+        break;
+      }
+      case 'surface':
+        this.say(e.s === 'ice' ? 'ICE' : 'POWDER', 'info');
+        this.sfx(e.s === 'ice' ? 'ice' : 'powder');
         break;
       case 'bonk': this.sfx('bonk'); this.emit({ k: 'shake', a: 0.3 }); break;
-      case 'stride': this.sfx('stride', e.side * (e.alt ? 1 : 0.4)); break;
       case 'gap':
         C.add(e.gap.name, e.gap.pts); p.addFlow(0.15);
         this.say('GAP · ' + e.gap.name, 'gap', true); this.sfx('gate');
@@ -334,16 +398,17 @@ export class Run {
     }
   }
 
-  private pickup(list: Pickup[], kind: 'flake' | 'token'): void {
+  private pickup(list: Pickup[], kind: 'flake' | 'token' | 'coin'): void {
     const p = this.player;
     for (const f of list) {
       if (f.got || Math.abs(f.z - p.z) > 2.3 || Math.abs(f.x - p.x) > 2.3 || Math.abs(f.y - p.y - 0.9) > 2.5) continue;
       f.got = true;
       this.pickupChain = this.age - this.pickupT < 1.4 ? this.pickupChain + 1 : 0; this.pickupT = this.age;
       this.sfx(kind, this.pickupChain);
-      this.emit({ k: 'fx', type: kind === 'flake' ? 'pickup' : 'token', x: f.x, y: f.y, z: f.z, who: 0 });
+      this.emit({ k: 'fx', type: kind === 'flake' ? 'pickup' : kind === 'coin' ? 'coin' : 'token', x: f.x, y: f.y, z: f.z, who: 0 });
       this.combo.extend(1);
-      if (kind === 'flake') this.flakesGot.push(f.key);
+      if (kind === 'coin') this.coinsGot++;
+      else if (kind === 'flake') this.flakesGot.push(f.key);
       else {
         const got = this.tokens.filter(t => t.got).length;
         if (got === this.tokens.length) this.say('ALL TOKENS!', 'great', true);
@@ -375,8 +440,73 @@ export class Run {
       this.avalancheZ = Math.max(refZ(this.ref, this.time * a.pace) - a.head, p.z - 230, this.avalancheZ);
       if (this.avalancheZ >= p.z - 1.5) this.fail('The avalanche got you!');
     }
+    this.zoneTick(dt);
+    if (this.coins.length) this.pickup(this.coins, 'coin');
+    for (const pr of this.prizes) {
+      if (pr.got || p.z < pr.z || p.z > pr.z + 3 || Math.abs(p.x - pr.x) > pr.w) continue;
+      pr.got = true;
+      if (pr.kind === 'gate') {
+        // Doubles whatever multiplier you carried into the chute.
+        this.combo.add('Chute ×2', 500, Math.max(1, this.combo.mult));
+        this.say('MULTIPLIER ×2!', 'gap', true); this.sfx('flow'); p.addFlow(0.25);
+        this.emit({ k: 'fx', type: 'multi', x: pr.x, y: p.y, z: pr.z, who: 0 });
+      } else {
+        this.coinsGot += 40;
+        this.say('CHEST! +40 🪙', 'gap', true); this.sfx('chest');
+        this.emit({ k: 'fx', type: 'chest', x: pr.x, y: p.y, z: pr.z, who: 0 });
+      }
+    }
+    // Entering a fork lane: name the choice you made.
+    const fk = this.world.terrain.forkAt(p.z);
+    if (fk && fk.f > 0.7) {
+      const i = this.world.terrain.forks.indexOf(fk.def);
+      if (!this.forkSeen.has(i)) {
+        const lx = p.x - this.world.cx(p.z);
+        if (Math.abs(lx - fk.chute) < fk.chuteW + 2) { this.forkSeen.add(i); this.say('THE CHUTE', 'great'); }
+        else if (Math.abs(lx - fk.groom) < fk.groomW + 2) { this.forkSeen.add(i); this.say('Groomed route', 'info'); }
+      }
+    }
     if (this.coach) {
       this.coachText = this.coach.tick(dt, p.z, p.tuck > 0.5 && p.grounded, p.brake);
+    }
+  }
+
+  /** Zone changes (banners), whiteouts and avalanche sections. */
+  private zoneTick(dt: number): void {
+    const Z = this.course.zones, p = this.player;
+    if (Z?.length) {
+      let i = -1;
+      for (let k = 0; k < Z.length; k++) if (p.z >= Z[k].z) i = k;
+      if (i !== this.zone) {
+        const fresh = i > this.zone;
+        this.zone = i;
+        const zn = Z[i];
+        if (zn && fresh && p.z > 5) {
+          this.emit({ k: 'banner', title: zn.name.toUpperCase(), sub: `${fmtInt(Math.round(this.altitude / 10) * 10)} m${zn.whiteout ? ' · WHITEOUT' : ''}` });
+          this.sfx('zone');
+        }
+        if (zn?.avalanche && fresh && this.ref && this.kind !== 'avalanche') {
+          const z1 = Z[i + 1]?.z ?? this.course.length;
+          this.slide = { z0: zn.z, z1, t0: this.time, refT0: refTimeAt(this.ref, p.z), pace: zn.avalanche.pace, head: zn.avalanche.head, done: false };
+          this.avalancheZ = p.z - zn.avalanche.head;
+          this.say('AVALANCHE! GO GO GO!', 'bad', true); this.sfx('slide'); this.emit({ k: 'shake', a: 0.8 });
+        }
+      }
+    }
+    const wz = this.zoneDef?.whiteout ? 1 : 0;
+    this.whiteout += (wz - this.whiteout) * Math.min(1, dt * (wz ? 1.2 : 0.8));
+    const S = this.slide;
+    if (S && !S.done && this.ref) {
+      // Chase along the reference line, then run out at the bottom of the zone.
+      const front = refZ(this.ref, S.refT0 + (this.time - S.t0) * S.pace) - S.head;
+      this.avalancheZ = Math.min(S.z1 + 10, Math.max(front, p.z - 160, this.avalancheZ));
+      if (this.avalancheZ >= p.z - 1.5 && p.tumble <= 0) {
+        // Buried: a costly tumble, but the run goes on. The front is knocked back to give you another chance.
+        p.bail('Buried!');
+        if (this.kind === 'race' || this.kind === 'slalom' || this.kind === 'rivals') { this.penalties += 4; this.say('+4s', 'bad'); }
+        this.avalancheZ = p.z - 45; S.t0 += 3;
+      }
+      if (p.z > S.z1 + 60) { S.done = true; this.say('Outran it!', 'great'); p.addFlow(0.3); }
     }
   }
 
@@ -398,7 +528,9 @@ export class Run {
   /** Out of bounds or stuck: put the player back on the piste. */
   private guardrails(dt: number): void {
     const p = this.player, T = this.world.terrain, lx = Math.abs(p.x - T.cx(p.z));
-    this.oobT = lx > T.wallW(p.z) + 4 ? this.oobT + dt : 0;
+    // Out of bounds: past the valley walls, or over the edge of an open ridge.
+    const off = lx > T.wallW(p.z) + 4 || (T.openAt(p.z) > 0.5 && T.pisteDist(p.x, p.z) > 30);
+    this.oobT = off ? this.oobT + dt : 0;
     this.stuckT = p.speed < 1.2 && p.grounded && p.tumble <= 0 ? this.stuckT + dt : 0;
     if (this.oobT > 2.5 || this.stuckT > 6) { this.say('Back on the piste', 'info'); this.respawn(); }
   }
@@ -492,7 +624,7 @@ export class Run {
       kind: this.kind, failed, metric, higherIsBetter: higher, headline, detail, stars,
       time: this.time, score: this.score, place, goals: this.coach?.goals ?? null,
       tricks: this.tricks, bestCombo: this.bestCombo, nearMisses: this.nearMisses, crashes: this.crashes,
-      gaps: this.gapsHit, flakes: this.flakesGot, secret: this.secretGot, penguins: this.penguins.filter(p => p.met).length,
+      gaps: this.gapsHit, flakes: this.flakesGot, secret: this.secretGot, penguins: this.penguins.filter(p => p.met).length, coins: this.coinsGot,
       beatYeti: !failed && !!yeti && (yeti.finish === null || yeti.finish > this.time),
       ghost: this.event?.ghost && !failed ? this.ghostRec : null,
     };

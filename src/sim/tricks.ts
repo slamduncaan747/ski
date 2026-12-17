@@ -2,7 +2,8 @@ import { TAU } from '../core/math';
 
 export type GrabType = 'mute' | 'indy' | 'nose' | 'tail';
 export interface GrabRecord { type: GrabType; t: number }
-export interface Trick { name: string; pts: number }
+/** A scored trick. `rot` counts full rotations (360s of spin plus flips): each one multiplies the combo. */
+export interface Trick { name: string; pts: number; rot: number }
 
 export const GRAB_NAMES: Record<GrabType, string> = { mute: 'Mute', indy: 'Indy', nose: 'Nose Grab', tail: 'Tail Grab' };
 
@@ -37,13 +38,13 @@ export function airTrick(spin: number, pitch: number, grabs: GrabRecord[], airTi
   if (held.length > 1) pts *= 1.1;
   if (!name) {
     if (airTime < 0.85) return null;
-    return { name: 'Big Air', pts: Math.round(80 + airTime * 70) };
+    return { name: 'Big Air', pts: Math.round(80 + airTime * 70), rot: 0 };
   }
   if (airTime > 1.3) pts += 120;
-  return { name, pts: Math.round(pts) };
+  return { name, pts: Math.round(pts), rot: Math.floor(spinDeg / 360) + flips };
 }
 
 export function grindTrick(kind: 'rail' | 'box' | 'log', t: number): Trick {
   const name = kind === 'box' ? 'Boxslide' : kind === 'log' ? 'Log Slide' : '50-50 Grind';
-  return { name, pts: Math.round(150 + t * 330) };
+  return { name, pts: Math.round(150 + t * 330), rot: 0 };
 }

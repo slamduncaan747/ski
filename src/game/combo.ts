@@ -10,9 +10,10 @@ export class Combo {
   get active(): boolean { return this.base > 0; }
   get total(): number { return this.base * Math.max(1, this.mult); }
 
-  add(name: string, pts: number, countsMult = true): void {
+  /** Add a trick. `mult` is how much it raises the multiplier: 1 for a trick, more for big rotations, 0 for small change. */
+  add(name: string, pts: number, mult: number | boolean = 1): void {
     this.base += Math.round(pts);
-    if (countsMult) this.mult++;
+    this.mult += typeof mult === 'number' ? mult : mult ? 1 : 0;
     this.tricks.push(name);
     if (this.tricks.length > 6) this.tricks.shift();
     this.timer = Combo.WINDOW;

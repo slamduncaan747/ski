@@ -42,3 +42,10 @@ export function refSpeedAt(ref: Float32Array, z: number): number {
   for (let i = 1; i < ref.length; i++) if (ref[i] >= z) return Math.max(6, (ref[i] - ref[i - 1]) * REF_HZ);
   return 15;
 }
+
+/** Time (s) at which the reference run reaches `z`. */
+export function refTimeAt(ref: Float32Array, z: number): number {
+  if (z <= ref[0]) return 0;
+  for (let i = 1; i < ref.length; i++) if (ref[i] >= z) return (i - 1 + (z - ref[i - 1]) / Math.max(1e-3, ref[i] - ref[i - 1])) / REF_HZ;
+  return ref.length / REF_HZ;
+}

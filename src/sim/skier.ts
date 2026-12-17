@@ -1,6 +1,6 @@
 import { clamp, damp, lerp, makeRng, wrapAngle } from '../core/math';
 import type { GapDef, Surface } from '../world/types';
-import type { Kicker, Rail, World } from '../world/world';
+import type { Kicker, ObstacleKind, Rail, World } from '../world/world';
 import { airTrick, grindTrick, type GrabRecord, type GrabType, type Trick } from './tricks';
 
 export interface SkiStats { speed: number; turn: number; pop: number; spin: number }
@@ -8,8 +8,8 @@ export interface SkiStats { speed: number; turn: number; pop: number; spin: numb
 /** One tick of player (or bot) intent. `steer` is -1..1 with +1 meaning "turn left". */
 export interface SkierInput {
   steer: number; up: boolean; down: boolean; jump: boolean; grab: boolean;
-  /** A skating push this step from a tap (touch controls): +1 left side, -1 right side. */
-  stride?: number;
+  /** Let go of a loaded jump without popping (touch: one finger lifted first). */
+  drop?: boolean;
 }
 export const NO_INPUT: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
 
@@ -17,27 +17,37 @@ export type LandQuality = 'perfect' | 'clean' | 'sketchy';
 export type SimEvent =
   | { t: 'takeoff'; ramp: boolean; perfect: boolean; ollie: boolean }
   | { t: 'land'; quality: LandQuality; trick: Trick | null; impact: number; airTime: number; revert: boolean }
-  | { t: 'bail'; reason: string }
+  | { t: 'bail'; reason: string; over: boolean }
   | { t: 'grindStart'; kind: Rail['kind'] }
   | { t: 'grindEnd'; trick: Trick }
   | { t: 'grab'; type: GrabType }
-  | { t: 'nearMiss' }
-  | { t: 'carve' }
+  /** Threaded past an obstacle: `gap` metres of daylight; under RAZOR it is a razor-close pass. */
+  | { t: 'nearMiss'; gap: number; razor: boolean; kind: ObstacleKind }
+  /** Linked an edge change. `q` 0..1 is the rhythm quality; `streak` counts good linked turns in a row. */
+  | { t: 'carve'; q: number; streak: number }
+  | { t: 'surface'; s: Surface }
   | { t: 'bonk'; v: number }
   | { t: 'gap'; gap: GapDef }
-  | { t: 'flow' }
-  | { t: 'stride'; side: number; alt: boolean };
+  | { t: 'flow' };
 
 export const G_AIR = 24;
 const G_SLOPE = 15.5;
 const TRANSFER: GapDef = { id: 'transfer', name: 'RAIL TRANSFER', pts: 700, kind: 'air', to: { z0: 0, z1: 0, lx0: 0, lx1: 0 } };
 export const FLOW_TIME = 6;
+/** Near misses closer than this (m) are razor passes. */
+export const RAZOR = 0.45;
 /**
- * Skating strides (touch taps). Each push adds `kick` m/s, fading to nothing at `cap` m/s, so tapping faster
- * pays off from low speed and on gentle pitches but barely beats a tuck on steep ones. Pushing off the same
- * foot twice is weak; a steady rhythm also holds you in a tuck.
+ * Carving rhythm. Each linked edge change pumps a little speed, most for turns held near `ideal` seconds,
+ * nothing outside `ideal +- spread`. Good turns in a row build a streak that pumps harder. Holding one edge
+ * past `chatter` seconds scrubs speed instead.
  */
-export const STRIDE = { kick: 0.5, cap: 24, same: 0.35, rhythm: 0.5 } as const;
+export const CARVE = { ideal: 0.7, spread: 0.55, min: 0.28, pump: 0.9, base: 0.45, streak: 0.08, cap: 30, chatter: 1.5 } as const;
+/** Surface grip, rolling friction and turning: piste is the reference. */
+const SURF = {
+  piste: { grip: 15, mu: 0.45, turn: 1, skid: 0.9, drag: 1 },
+  ice: { grip: 2.4, mu: 0.05, turn: 0.72, skid: 0.35, drag: 1 },
+  powder: { grip: 8, mu: 1.25, turn: 1.08, skid: 0.9, drag: 1.5 },
+} as const;
 
 /**
  * Skier physics at a fixed 60 Hz step. Carving on the ground, ballistic air with spin / flip / grab,
@@ -58,8 +68,16 @@ export class Skier {
   takeoff: { x: number; z: number; ramp: Kicker | null } | null = null;
   lastRamp: Kicker | null = null;
   popQueued = false; private prevJump = false; private prevUp = false;
-  /** Last stride: side and sim time, and a decaying signed push for the rig to animate. */
-  strideSide = 0; strideT = -9; push = 0;
+  /** Linked good turns in a row, and when the last edge change happened. */
+  rhythm = 0; lastCarveT = -9;
+  /** 0..1 how deep the skis ride in powder (smoothed, for the renderer). */
+  sink = 0;
+  /** Seconds until touchdown while airborne (only computed when `predict` is on), else -1. */
+  landIn = -1;
+  predict = false;
+  /** Rotating (spin or flip input) at this sim time: landing while still rotating is an over-rotation. */
+  rotT = -9;
+  private surfT = -9;
   flow = 0; flowT = 0;
   /** Rival handicap: scales top speed and drag. */
   speedScale = 1;
@@ -87,25 +105,36 @@ export class Skier {
       airborne: false, grinding: null, gvy: null, tumble: 0, invuln: 0, airSpin: 0, airPitch: 0, spinV: 0,
       crouch: 0, steer: 0, lean: 0, revert: 0, tuck: 0, grabType: null, grabs: [], popQueued: false, takeoff: null,
       lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, airV0: 0, bal: 0,
+      rhythm: 0, lastCarveT: -9, sink: 0, landIn: -1, rotT: -9, edgeSide: 0, carveT: 0,
     });
-    this.prevJump = false; this.prevUp = false; this.strideSide = 0; this.strideT = -9; this.push = 0;
+    this.prevJump = false; this.prevUp = false;
     this.nearSet.clear(); this.events.length = 0;
     this.safe = { x, z, heading, t: this.t };
+  }
+
+  get maxSpeed(): number { return 46 * this.stats.speed * this.speedScale * (this.flowT > 0 ? 1.1 : 1); }
+
+  /** Add to (or scale) horizontal speed, never past the cap. */
+  boost(dv: number): void {
+    const v = this.speed;
+    if (v < 0.5) return;
+    const k = Math.min(v + dv, Math.max(v, this.maxSpeed)) / v;
+    this.vx *= k; this.vz *= k;
   }
 
   addFlow(a: number): void {
     if (this.flowT > 0) { this.flowT = Math.min(FLOW_TIME + 2, this.flowT + a * 4); return; }
     this.flow = Math.min(1, this.flow + a);
-    if (this.flow >= 1) { this.flowT = FLOW_TIME; this.events.push({ t: 'flow' }); }
+    if (this.flow >= 1) { this.flowT = FLOW_TIME; this.boost(3); this.events.push({ t: 'flow' }); }
   }
 
-  bail(reason: string): void {
+  bail(reason: string, over = false): void {
     if (this.tumble > 0) return;
     this.tumble = 1.05; this.invuln = 1.7;
     this.vx *= 0.3; this.vz *= 0.3;
     this.grinding = null; this.grabType = null; this.crouch = 0.8;
-    this.flowT = 0; this.flow *= 0.5;
-    this.events.push({ t: 'bail', reason });
+    this.flowT = 0; this.flow *= 0.5; this.rhythm = 0;
+    this.events.push({ t: 'bail', reason, over });
   }
 
   tick(dt: number, inp: SkierInput): void {
@@ -113,6 +142,7 @@ export class Skier {
     if (this.tumble > 0) this.tumble = Math.max(0, this.tumble - dt);
     if (this.invuln > 0) this.invuln -= dt;
     if (this.flowT > 0) { this.flowT -= dt; if (this.flowT <= 0) { this.flowT = 0; this.flow = 0; } }
+    else if (this.flow > 0) this.flow = Math.max(0, this.flow - 0.02 * dt); // the meter slowly drains: keep feeding it
     this.revert *= Math.exp(-14 * dt); if (Math.abs(this.revert) < 0.01) this.revert = 0;
     const control = this.tumble <= 0 && !this.locked;
     let want = control ? clamp(inp.steer, -1, 1) : 0;
@@ -124,9 +154,9 @@ export class Skier {
     this.steer += (want - this.steer) * damp(want * this.steer < 0 ? 30 : 18, dt);
     this.brake = control && inp.down && this.grounded;
     this.slide = this.brake && Math.abs(this.steer) > 0.3;
-    const tucking = control && (inp.up || this.t - this.strideT < STRIDE.rhythm) && this.grounded;
-    this.push *= Math.exp(-7 * dt);
+    const tucking = control && inp.up && this.grounded;
     this.tuck += (+tucking - this.tuck) * damp(9, dt);
+    if (inp.drop) this.prevJump = false;
     if (control && inp.jump && this.grounded) this.crouch = Math.min(1, this.crouch + dt * 3.2);
     else if (!inp.jump) this.crouch = Math.max(this.tumble > 0 ? 0.8 : 0, this.crouch - dt * 5);
     if (control && this.prevJump && !inp.jump) this.popQueued = true;
@@ -155,14 +185,6 @@ export class Skier {
     this.waitSpin = Math.abs(this.steer) > 0.1; this.waitFlip = true;
   }
 
-  /** A skating push: returns the speed it adds. */
-  private stride(side: number, speed: number, sp: number): number {
-    const alt = side !== this.strideSide || this.t - this.strideT > 0.9;
-    this.strideSide = side; this.strideT = this.t; this.push = side;
-    this.events.push({ t: 'stride', side, alt });
-    return STRIDE.kick * (alt ? 1 : STRIDE.same) * clamp(1 - speed / (STRIDE.cap * sp), 0, 1);
-  }
-
   private ollie(): void {
     const ramp = this.lastRamp;
     this.startAir((this.gvy ?? 0) + (6 + this.crouch * 5) * this.stats.pop);
@@ -181,10 +203,11 @@ export class Skier {
       const spinIn = this.waitSpin ? 0 : this.steer;
       this.spinV += (spinIn * 7.4 * this.stats.spin - this.spinV) * damp(9, dt);
       this.airSpin += this.spinV * dt;
+      if (Math.abs(spinIn) > 0.3) this.rotT = this.t;
       if (!spinIn) this.airSpin += (Math.round(this.airSpin / Math.PI) * Math.PI - this.airSpin) * damp(5, dt);
       if (!inp.up && !inp.down) this.waitFlip = false;
-      if (!this.waitFlip && inp.up && !this.locked) this.airPitch += 6.6 * dt;
-      else if (!this.waitFlip && inp.down && !this.locked) this.airPitch -= 6.6 * dt;
+      if (!this.waitFlip && inp.up && !this.locked) { this.airPitch += 6.6 * dt; this.rotT = this.t; }
+      else if (!this.waitFlip && inp.down && !this.locked) { this.airPitch -= 6.6 * dt; this.rotT = this.t; }
       else { const np = wrapAngle(this.airPitch); if (Math.abs(np) < 1.1) this.airPitch -= np * damp(5, dt); }
       if (inp.grab && !this.locked) {
         if (!this.grabType) {
@@ -200,7 +223,20 @@ export class Skier {
       }
     }
     const gy = W.rideY(this.x, this.z);
-    if (this.y <= gy) { this.y = gy; this.land(); }
+    if (this.y <= gy) { this.y = gy; this.land(); return; }
+    if (this.predict && (Math.round(this.airTime * 60) % 3 === 0 || this.landIn < 0)) this.landIn = this.predictLanding();
+    else if (this.landIn > 0) this.landIn = Math.max(0.01, this.landIn - dt);
+  }
+
+  /** Seconds until the ballistic arc meets the snow. */
+  private predictLanding(): number {
+    const W = this.world, h = 1 / 30;
+    let t = 0, y = this.y, vy = this.vy;
+    while (t < 4) {
+      t += h; vy -= G_AIR * h; y += vy * h;
+      if (y <= W.rideY(this.x + this.vx * t, this.z + this.vz * t)) return t;
+    }
+    return 4;
   }
 
   private land(): void {
@@ -212,14 +248,19 @@ export class Skier {
     // ...but no free speed: there is no drag in the air, so big drops would otherwise pump you ever faster.
     const vh = Math.hypot(this.vx, this.vz), cap = this.airV0 + 1;
     if (vh > cap) { this.vx *= cap / vh; this.vz *= cap / vh; }
-    this.airborne = false; this.gvy = null;
+    this.airborne = false; this.gvy = null; this.landIn = -1;
     const tumbling = this.tumble > 0;
     const spinK = Math.round(this.airSpin / Math.PI), pitchErr = Math.abs(wrapAngle(this.airPitch)), spinErr = Math.abs(this.airSpin - spinK * Math.PI);
     const err = Math.max(pitchErr, spinErr * 1.1);
     const spin = this.airSpin, pitch = this.airPitch, grabs = this.grabs, air = this.airTime;
     this.airSpin = 0; this.airPitch = 0; this.grabType = null;
     if (tumbling) return;
-    if (err > 0.95 || impact > 32) { this.bail(impact > 32 ? 'Too hard!' : 'Bail!'); this.takeoff = null; return; }
+    if (err > 0.95 || impact > 32) {
+      // Still turning as you touch down: you got greedy.
+      const over = impact <= 32 && this.t - this.rotT < 0.2;
+      this.bail(impact > 32 ? 'Too hard!' : over ? 'Over-rotated!' : 'Bail!', over);
+      this.takeoff = null; return;
+    }
     const quality: LandQuality = err < 0.24 ? 'perfect' : err < 0.52 ? 'clean' : 'sketchy';
     const trick = airTrick(spin, pitch, grabs, air);
     const v = this.speed;
@@ -239,37 +280,50 @@ export class Skier {
     let speed = this.speed;
     const [gx, gz] = T.grad(this.x, this.z), gl = 1 / Math.sqrt(1 + gx * gx + gz * gz);
     const ax = -gx * gl * G_SLOPE, az = -gz * gl * G_SLOPE;
-    this.surface = W.surfaceAt(this.x, this.z);
-    const ice = this.surface === 'ice', powder = this.surface === 'powder';
+    const surf = W.surfaceAt(this.x, this.z);
+    if (surf !== this.surface) {
+      if (surf !== 'piste' && speed > 8 && this.t - this.surfT > 2) { this.surfT = this.t; this.events.push({ t: 'surface', s: surf }); }
+      this.surface = surf;
+    }
+    const S = SURF[surf], powder = surf === 'powder';
+    this.sink += ((powder ? 1 : 0) - this.sink) * damp(5, dt);
     let va = speed > 0.3 ? Math.atan2(this.vx, this.vz) : this.heading;
     // Turning: quick at low speed, still strong at speed; tuck trades turn for glide; slides pivot hard.
-    const turnRate = (this.slide ? 4.4 : lerp(3.4, 1.8, clamp(speed / 34, 0, 1))) * st.turn * (this.tuck > 0.5 ? 0.66 : 1);
+    const turnRate = (this.slide ? 4.4 : lerp(3.4, 1.8, clamp(speed / 34, 0, 1))) * st.turn * (this.tuck > 0.5 ? 0.66 : 1) * S.turn;
     this.heading = wrapAngle(this.heading + this.steer * turnRate * dt);
-    // Velocity follows the skis (carving). Ice and power-slides let it drift.
-    const grip = this.slide ? 2.2 : ice ? 2.6 : powder ? 9 : 15, diff = wrapAngle(this.heading - va);
+    // Velocity follows the skis (carving). Hard turns at speed overpower the edge and skid; ice barely holds.
+    const load = (Math.abs(this.steer) * speed) / 28;
+    const grip = (this.slide ? 2.2 : S.grip) * clamp(1.25 - 0.35 * load * load, 0.4, 1), diff = wrapAngle(this.heading - va);
     va += diff * damp(grip, dt);
-    speed *= Math.exp(-diff * diff * dt * (this.slide ? 3.2 : 0.9));
+    speed *= Math.exp(-diff * diff * dt * (this.slide ? 3.2 : S.skid));
     speed += (ax * Math.sin(va) + az * Math.cos(va)) * dt;
     const flowing = this.flowT > 0, sp = st.speed * this.speedScale;
-    const drag = ((this.tuck > 0.5 ? 0.0034 : 0.0052) / (sp * sp)) * (flowing ? 0.78 : 1) * (powder ? 1.4 : 1);
-    const mu = ice ? 0.1 : powder ? 1.2 : 0.45;
-    speed -= (drag * speed * speed + mu + (this.brake && !this.slide ? 7.5 : 0)) * dt;
+    const drag = ((this.tuck > 0.5 ? 0.0034 : 0.0052) / (sp * sp)) * (flowing ? 0.78 : 1) * S.drag;
+    speed -= (drag * speed * speed + S.mu + (this.brake && !this.slide ? 7.5 : 0)) * dt;
     if (control && inp.up && speed < 7) speed += 6 * dt; // skate on the flats
     if (control && upTap && speed < 9) speed += 2.4;
-    if (control && inp.stride) speed += this.stride(inp.stride, speed, sp);
-    // Carve rhythm: linking clean edge changes pumps a little speed and keeps combos alive.
-    const side = Math.sign(this.steer);
-    if (Math.abs(this.steer) > 0.55 && speed > 11 && !this.slide) {
-      if (side === this.edgeSide) this.carveT += dt;
-      else {
-        if (this.carveT > 0.35) { this.events.push({ t: 'carve' }); if (speed < 26) speed += 0.8; }
+    // Carve rhythm: linking clean edge changes at a steady beat pumps speed and builds a streak.
+    const side = Math.sign(this.steer), C = CARVE;
+    if (Math.abs(this.steer) > 0.5 && speed > 9 && !this.slide) {
+      if (side === this.edgeSide) {
+        this.carveT += dt;
+        if (this.carveT > C.chatter && speed > 12) speed -= 1.6 * dt; // held too long: the edge chatters and scrubs
+      } else {
+        const d = this.carveT;
+        if (this.edgeSide !== 0 && d > C.min) {
+          const q = clamp(1 - Math.abs(d - C.ideal) / C.spread, 0, 1);
+          this.rhythm = q > 0.5 ? (this.t - this.lastCarveT < 2.4 ? this.rhythm + 1 : 1) : 0;
+          this.lastCarveT = this.t;
+          if (speed < C.cap * sp) speed += C.base + q * C.pump + Math.min(this.rhythm, 6) * C.streak;
+          this.events.push({ t: 'carve', q, streak: this.rhythm });
+        }
         this.edgeSide = side; this.carveT = 0;
       }
     }
-    speed = clamp(speed, 0, 46 * sp * (flowing ? 1.1 : 1));
+    speed = clamp(speed, 0, this.maxSpeed);
     this.vx = Math.sin(va) * speed; this.vz = Math.cos(va) * speed;
     this.lean += (clamp(this.steer * turnRate * speed / 22, -1, 1) * (this.slide ? 0.6 : 1) - this.lean) * damp(12, dt);
-    this.sprayK = clamp(Math.abs(diff) * 3 + Math.abs(this.lean) * 0.6 + (this.brake ? 0.8 : 0), 0, 1.5);
+    this.sprayK = clamp(Math.abs(diff) * 3 + Math.abs(this.lean) * 0.6 + (this.brake ? 0.8 : 0) + (this.carveT > C.chatter ? 0.4 : 0), 0, 1.5);
     this.x += this.vx * dt; this.z += this.vz * dt;
     // Keep inside the valley.
     const lx = this.x - T.cx(this.z), lim = T.wallW(this.z) + 45;
@@ -318,12 +372,15 @@ export class Skier {
       if (approach > 0) { this.vx += approach * nx; this.vz += approach * nz; this.vx *= 0.92; this.vz *= 0.92; this.events.push({ t: 'bonk', v: approach }); }
       break;
     }
-    // Near misses: threading trees at speed.
-    if (control && speed > 13) for (const o of W.near(this.x, this.z, 4, this.nearBuf)) {
+    // Near misses: threading trees and rocks at speed pays out a burst of speed.
+    if (control && speed > 12 && this.tumble <= 0) for (const o of W.near(this.x, this.z, 4, this.nearBuf)) {
       if (o.kind === 'hut' || this.nearSet.has(o.id)) continue;
       const dx = o.x - this.x, dz = o.z - this.z, gap = Math.hypot(dx, dz) - o.r - 0.5;
       if (gap > 0 && gap < 1.15 && dx * this.vx + dz * this.vz < 0) {
-        this.nearSet.add(o.id); this.events.push({ t: 'nearMiss' });
+        this.nearSet.add(o.id);
+        const razor = gap < RAZOR;
+        this.boost(razor ? 2.2 : 1.1);
+        this.events.push({ t: 'nearMiss', gap, razor, kind: o.kind });
         if (this.nearSet.size > 300) this.nearSet.clear();
       }
     }
@@ -331,7 +388,7 @@ export class Skier {
     for (const g of W.gaps) if (g.kind === 'pass' && W.inZone(g.to, this.x, this.z) && (this.passCool.get(g.id) ?? -9) < this.t - 3) {
       this.passCool.set(g.id, this.t); this.events.push({ t: 'gap', gap: g });
     }
-    if (this.tumble <= 0 && this.surface !== 'powder' && Math.abs(lx) < W.def.pisteW && this.t - this.safe.t > 0.5) this.safe = { x: this.x, z: this.z, heading: this.heading, t: this.t };
+    if (this.tumble <= 0 && T.pisteDist(this.x, this.z) < -1 && this.t - this.safe.t > 0.5) this.safe = { x: this.x, z: this.z, heading: this.heading, t: this.t };
   }
 
   private startGrind(r: Rail): void {

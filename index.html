@@ -14,6 +14,7 @@
   <div id="danger"></div>
   <div id="speedLines"></div>
   <div id="flowGlow"></div>
+  <div id="flash"></div>
   <div id="fade"></div>
   <div id="banner"></div>
   <div id="fps" class="hidden"></div>
@@ -22,10 +23,11 @@
     <div id="hudTL">
       <div class="chip" id="evChip"><span id="evName"></span></div>
       <div class="chip big" id="metricChip"><span id="metricIco"></span><span id="metric">0</span></div>
+      <div class="chip hidden" id="coinChip"><span>🪙</span><span id="coinN">0</span></div>
       <ol id="standings" class="hidden"></ol>
     </div>
     <div id="hudTR">
-      <div id="timerBox"><div id="timer">0:00.0</div><div id="target"></div><div id="split" class="hidden"></div></div>
+      <div id="timerBox"><div id="timer">0:00.0</div><div id="target"></div><div id="split" class="hidden"></div><div id="alt" class="hidden"></div></div>
       <button class="chip" id="pauseBtn" aria-label="Pause">❚❚</button>
     </div>
     <div id="combo" class="hidden">
@@ -33,12 +35,16 @@
       <div id="comboList"></div>
       <div id="comboBarW"><div id="comboBar"></div></div>
     </div>
-    <div id="airInfo" class="hidden"><span id="airSpin">360</span></div>
+    <div id="airInfo" class="hidden">
+      <svg id="landRing" viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="52" /><circle id="landArc" cx="60" cy="60" r="52" /></svg>
+      <div id="airTxt"><div id="airSpin"></div><div id="airMult"></div><div id="airWarn">LET GO!</div></div>
+    </div>
     <div id="callout"></div>
     <div id="coach" class="hidden"></div>
     <div id="meter" class="chip hidden"><span id="meterLabel">LANDING</span><div id="meterBar"><div id="needle"></div></div></div>
     <div id="hudBL">
       <div class="chip" id="speedChip"><div id="speed">0<small>km/h</small></div></div>
+      <div class="chip hidden" id="surfChip"></div>
       <div id="flowW"><div id="flowLabel">FLOW</div><div id="flowBar"><div id="flowFill"></div></div></div>
     </div>
     <div id="progress"><div id="progTrack"></div></div>
@@ -47,10 +53,10 @@
       <div class="tcol left"><button data-btn="brake">BRAKE</button><button data-btn="tuck">TUCK</button></div>
       <div class="tcol right"><button data-btn="grab">GRAB</button><button data-btn="jump" class="big">JUMP</button></div>
       <div class="ttop"><button data-btn="reset">↺</button></div>
-      <div id="tapHint" class="hidden">
-        <div class="half"><b>TAP</b><span>left</span></div>
-        <div class="mid">Tap sides in turn to <b>skate</b><br />Tap <b>both together</b> to <b>jump</b><br />Hold a side to <b>turn</b></div>
-        <div class="half"><b>TAP</b><span>right</span></div>
+      <div id="holdHint" class="hidden">
+        <div class="half"><b>HOLD</b><span>carve left</span></div>
+        <div class="mid">Hold <b>both</b> to tuck · lift <b>both together</b> to jump<br />In the air: hold a side to <b>spin</b>, both to <b>flip</b></div>
+        <div class="half"><b>HOLD</b><span>carve right</span></div>
       </div>
       <div id="ripples"></div>
     </div>

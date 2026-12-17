@@ -21,6 +21,12 @@ export class CameraRig {
   private introT = 0;
   private dip = 0;
   private dipV = 0;
+  /** Smoothed height of the snow behind the skier above the snow under them (steepness). */
+  private rise = 0;
+  /** Smoothed drop of the snow ahead (so the camera looks down a steep, not at it). */
+  private fall = 0;
+  private flowK = 0;
+  private punchF = 0;
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
 
@@ -29,6 +35,8 @@ export class CameraRig {
   snap(): void { this.snapNext = true; }
   /** Downward camera kick on hard landings. */
   bump(a: number): void { this.dipV -= a; }
+  /** A quick FOV widening (near misses, boosts). */
+  punch(deg: number): void { this.punchF = Math.max(this.punchF, deg); }
   startIntro(): void { this.mode = 'intro'; this.introT = 0; this.snapNext = true; }
   startOrbit(): void { this.mode = 'orbit'; this.orbitA = this.yaw + Math.PI * 0.85; }
 
@@ -56,9 +64,18 @@ export class CameraRig {
     if (snap) this.yaw = yawT;
     this.yaw += wrapAngle(yawT - this.yaw) * k(2.2);
     const high = this.style === 'high', zf = clamp((v - 6) / 30, 0, 1);
-    let dist = (high ? 10.5 : 8.2) + zf * 1.8 + (tall ? 2 : 0) + (t.airborne ? 1.2 : 0);
-    let hgt = (high ? 8.5 : 3.9) + zf * 0.7 + (tall ? 3 : 0) + (t.airborne ? 0.8 : 0);
-    const lookAhead = 8 + zf * 5, lookH = 1.1 + (t.airborne ? 0.8 : 0);
+    this.flowK += ((t.flow ? 1 : 0) - this.flowK) * k(1.5);
+    let dist = (high ? 10.5 : 8.2) + zf * 1.8 + (tall ? 2 : 0) + (t.airborne ? 1.2 : 0) + this.flowK * 1.8;
+    let hgt = (high ? 8.5 : 3.9) + zf * 0.7 + (tall ? 3 : 0) + (t.airborne ? 0.8 : 0) + this.flowK * 0.6;
+    const lookAhead = 8 + zf * 5;
+    // Steepness: sit as high above the snow behind as we would on the flat, and look down the fall line ahead.
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    const rise = clamp(T.heightAt(t.x - sy * dist, t.z - cy * dist) - g, 0, dist * 0.9);
+    const drop = clamp(g - T.heightAt(t.x + sy * lookAhead * 1.8, t.z + cy * lookAhead * 1.8), -4, lookAhead * 1.8);
+    if (snap) { this.rise = rise; this.fall = drop; }
+    this.rise += (rise - this.rise) * k(3); this.fall += (drop - this.fall) * k(2.5);
+    hgt += this.rise * 0.9;
+    const lookH = 1.1 + (t.airborne ? 0.8 : 0) - Math.max(0, this.fall) * 0.3;
 
     if (this.mode === 'intro') {
       // Sweep from a wide front-on hero shot round to the chase position over the countdown.
@@ -97,13 +114,16 @@ export class CameraRig {
     C.position.y += Math.sin(tt * 37) * rum;
     this.a.set(this.camX + (t.x - this.camX) * 0.4, this.camY + this.dip * 0.5, t.z).add(this.look);
     C.lookAt(this.a);
-    this.fov(dt, 58 + (tall ? 12 : 0) + clamp((v - 14) * 0.28, 0, 10) + (t.flow ? 4 : 0));
+    this.punchF = Math.max(0, this.punchF - dt * 30);
+    this.fov(dt, 58 + (tall ? 12 : 0) + clamp((v - 14) * 0.28, 0, 10) + this.flowK * 5, false, this.punchF);
     this.snapNext = false;
   }
 
-  private fov(dt: number, f: number, instant = false): void {
+  private base = 58;
+  private fov(dt: number, f: number, instant = false, extra = 0): void {
     const C = this.cam;
-    C.fov += (f - C.fov) * (instant ? 1 : Math.min(1, dt * 2));
+    this.base += (f - this.base) * (instant ? 1 : Math.min(1, dt * 2));
+    C.fov = this.base + extra;
     C.updateProjectionMatrix();
   }
 }

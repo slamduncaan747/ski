@@ -39,6 +39,18 @@ export class Hud {
   private comboBar = $('comboBar');
   private air = $('airInfo');
   private airSpin = new Text($('airSpin'));
+  private airMult = new Text($('airMult'));
+  private landArc = $('landArc');
+  private airCls = '';
+  /** Predicted air time when this jump started, for the landing ring. */
+  private air0 = 0;
+  private flashEl = $('flash');
+  private surf = $('surfChip');
+  private surfV = '';
+  private alt = $('alt');
+  private altT = new Text(this.alt);
+  private coinChip = $('coinChip');
+  private coinN = new Text($('coinN'));
   private callouts = $('callout');
   private coach = $('coach');
   private coachT = new Text(this.coach, true);
@@ -60,7 +72,7 @@ export class Hud {
   private aval: HTMLElement | null = null;
   private rows: HTMLElement[] = [];
   private lastMult = 0;
-  private tapHint = $('tapHint');
+  private holdHint = $('holdHint');
   private ripples = $('ripples');
   private coarse = matchMedia?.('(pointer: coarse)').matches ?? false;
   private standT = 0;
@@ -70,10 +82,10 @@ export class Hud {
     if (!on) { this.vig.danger.style.opacity = '0'; this.vig.speed.style.opacity = '0'; this.vig.flow.classList.remove('on'); }
   }
 
-  /** A ripple where a finger landed: teal left, coral right, gold when it made a jump. */
-  ripple(x: number, y: number, kind: 'stride' | 'jump' | null, side: number): void {
+  /** A ripple where a finger landed (teal left, coral right), gold where a two-handed lift popped a jump. */
+  ripple(x: number, y: number, kind: 'touch' | 'pop', side: number): void {
     if (this.ripples.childElementCount > 12) this.ripples.firstElementChild?.remove();
-    const r = this.el('i', `rip ${kind === 'jump' ? 'j' : side > 0 ? 'l' : 'r'}`, this.ripples);
+    const r = this.el('i', `rip ${kind === 'pop' ? 'j' : side > 0 ? 'l' : 'r'}`, this.ripples);
     r.style.left = `${x}px`; r.style.top = `${y}px`;
     r.addEventListener('animationend', () => r.remove());
   }
@@ -88,7 +100,7 @@ export class Hud {
     this.setPrompt(null);
     this.track.innerHTML = '<span class="flag">🏁</span>';
     this.fill = this.el('div', 'fill', this.track);
-    this.aval = run.kind === 'avalanche' ? this.el('div', 'aval', this.track) : null;
+    this.aval = run.kind === 'avalanche' || run.course.zones?.some(z => z.avalanche) ? this.el('div', 'aval', this.track) : null;
     this.ghostMark = run.ghostData ? this.el('div', 'm ghost', this.track) : null;
     this.marks = run.racers.map((_, i) => {
       const m = this.el('div', i === 0 ? 'm me' : 'm', this.track);
@@ -114,8 +126,8 @@ export class Hud {
 
   update(run: Run, dt: number, x: HudExtras): void {
     const p = run.player, ev = run.event, kind = run.kind, L = run.course.length;
-    // Show the tap zones while the clock counts down (touch "tap sides" scheme only).
-    show(this.tapHint, this.coarse && document.body.dataset.touch === 'taps' && run.state === 'countdown');
+    // Show the hold zones while the clock counts down (touch "hold" scheme only).
+    show(this.holdHint, this.coarse && document.body.dataset.touch === 'hold' && run.state === 'countdown');
     // Timer and next target.
     const time = kind === 'slalom' ? run.raceTime : run.time;
     this.timer.set(fmtTime(time));
@@ -162,11 +174,25 @@ export class Hud {
     }
     this.lastMult = C.mult;
 
-    // Air spin readout.
+    // Air: the rotation you are building and what it will add to the multiplier, inside a ring that empties
+    // towards touchdown. It warns while you are still rotating too close to the snow.
     const deg = Math.abs(p.airSpin) * 57.2958, spin = Math.floor((deg + 35) / 180) * 180, flips = Math.floor((Math.abs(p.airPitch) + 0.6) / (Math.PI * 2));
-    const inAir = p.airborne && p.airTime > 0.25 && (spin >= 180 || flips > 0 || !!p.grabType);
+    if (!p.airborne || p.airTime < 0.05) this.air0 = 0;
+    else if (!this.air0 && p.landIn > 0) this.air0 = p.landIn + p.airTime;
+    const big = this.air0 > 0.7, inAir = p.airborne && p.tumble <= 0 && p.landIn > 0 && (big || spin >= 180 || flips > 0);
     show(this.air, inAir);
-    if (inAir) this.airSpin.set([spin >= 180 ? String(spin) : '', flips ? `${flips > 1 ? flips + 'x ' : ''}FLIP` : '', p.grabType ? 'GRAB' : ''].filter(Boolean).join(' · '));
+    if (inAir) {
+      const rot = Math.floor(spin / 360) + flips, rotating = p.t - p.rotT < 0.08;
+      this.airSpin.set([spin >= 180 ? String(spin) : '', flips ? `${flips > 1 ? flips + 'x ' : ''}FLIP` : '', p.grabType ? 'GRAB' : ''].filter(Boolean).join(' · '));
+      this.airMult.set(rot ? `+${rot + 1}×` : '');
+      const cls = !big ? 'hold' : rotating && p.landIn < 0.22 ? 'danger' : rotating && p.landIn < 0.5 ? 'warn' : '';
+      if (cls !== this.airCls) { this.airCls = cls; this.air.className = cls; }
+      this.landArc.style.strokeDashoffset = String(326.7 * (1 - clamp(p.landIn / Math.max(0.3, this.air0), 0, 1)));
+    }
+
+    // Surface underfoot.
+    const sv = p.grounded && p.surface !== 'piste' ? p.surface : '';
+    if (sv !== this.surfV) { this.surfV = sv; show(this.surf, !!sv); this.surf.className = `chip ${sv}`; this.surf.textContent = sv === 'ice' ? '❄ ICE' : sv === 'powder' ? '☁ POWDER' : ''; }
 
     // Rail balance.
     show(this.meter, !!p.grinding);
@@ -194,9 +220,15 @@ export class Hud {
     run.racers.forEach((r, i) => { this.marks[i].style.left = pc(r.skier.z); });
     if (this.fill) this.fill.style.width = pc(p.z);
     if (this.ghostMark) { show(this.ghostMark, x.ghostZ !== null); if (x.ghostZ !== null) this.ghostMark.style.left = pc(x.ghostZ); }
-    if (this.aval) this.aval.style.width = pc(run.avalancheZ);
+    if (this.aval) { show(this.aval, run.avalancheLive); this.aval.style.width = pc(Math.max(0, run.avalancheZ)); }
     const lead = p.z - run.avalancheZ;
-    this.vig.danger.style.opacity = kind === 'avalanche' ? String(clamp((50 - lead) / 40, 0, 0.9)) : '0';
+    this.vig.danger.style.opacity = run.avalancheLive ? String(clamp((50 - lead) / 40, 0, 0.9)) : '0';
+
+    // Altitude and coins.
+    show(this.alt, !!run.course.alt);
+    if (run.course.alt) this.altT.set(`⛰ ${fmtInt(Math.round(run.altitude / 5) * 5)} m`);
+    show(this.coinChip, run.coins.length > 0 || run.coinsGot > 0);
+    this.coinN.set(String(run.coinsGot));
 
     // Standings (rivals), refreshed a few times a second.
     this.standT -= dt;
@@ -215,6 +247,19 @@ export class Hud {
 
     // Banner lifetime.
     if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) this.banner.classList.add('out'); }
+  }
+
+  /** Pin the air widget to the skier's screen position (pixels), or hide it when off screen. */
+  pin(x: number, y: number): void {
+    this.air.style.left = `${x}px`; this.air.style.top = `${y}px`;
+  }
+
+  /** A white micro-flash (near misses). */
+  flash(a: number): void {
+    const f = this.flashEl;
+    f.style.transition = 'none'; f.style.opacity = String(a);
+    void f.offsetWidth;
+    f.style.transition = 'opacity .32s ease-out'; f.style.opacity = '0';
   }
 
   callout(text: string, style: FeedbackStyle, big = false): void {

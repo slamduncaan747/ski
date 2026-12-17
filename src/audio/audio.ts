@@ -16,6 +16,10 @@ export class AudioEngine {
   private windG!: GainNode; private windF!: BiquadFilterNode;
   private grindG!: GainNode; private grindO!: OscillatorNode;
   private rumbleG!: GainNode;
+  private scrapeG!: GainNode; private scrapeF!: BiquadFilterNode;
+  /** Master low-pass: muffles the world in deep powder and during slow-motion beats. */
+  private muffleF!: BiquadFilterNode;
+  private muffleUntil = 0;
   mix: Mix = { master: 0.8, music: 0.6, sfx: 0.9 };
   ready = false;
   private live = false;
@@ -33,7 +37,9 @@ export class AudioEngine {
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const c = this.ctx = new AC();
-      this.master = c.createGain(); this.master.connect(c.destination);
+      this.muffleF = c.createBiquadFilter(); this.muffleF.type = 'lowpass'; this.muffleF.frequency.value = 18000; this.muffleF.Q.value = 0.5;
+      this.muffleF.connect(c.destination);
+      this.master = c.createGain(); this.master.connect(this.muffleF);
       this.sfx = c.createGain(); this.sfx.connect(this.master);
       this.musicBus = c.createGain(); this.musicBus.gain.value = 0.0001; this.musicBus.connect(this.master);
       const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
@@ -44,6 +50,9 @@ export class AudioEngine {
       this.carveG = c.createGain(); this.carveG.gain.value = 0; loop(this.carveF, this.carveG);
       this.windF = c.createBiquadFilter(); this.windF.type = 'lowpass'; this.windF.frequency.value = 450;
       this.windG = c.createGain(); this.windG.gain.value = 0; loop(this.windF, this.windG);
+      // Ice: a hard, high scrape under the carve.
+      this.scrapeF = c.createBiquadFilter(); this.scrapeF.type = 'highpass'; this.scrapeF.frequency.value = 3200; this.scrapeF.Q.value = 2.5;
+      this.scrapeG = c.createGain(); this.scrapeG.gain.value = 0; loop(this.scrapeF, this.scrapeG);
       const rf = c.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 160;
       this.rumbleG = c.createGain(); this.rumbleG.gain.value = 0; loop(rf, this.rumbleG);
       this.grindO = c.createOscillator(); this.grindO.type = 'sawtooth'; this.grindO.frequency.value = 210;
@@ -68,21 +77,25 @@ export class AudioEngine {
   setLive(on: boolean): void {
     this.live = on;
     if (!this.ready) return;
-    if (!on) { const t = this.ctx!.currentTime; for (const g of [this.carveG, this.windG, this.grindG, this.rumbleG]) g.gain.setTargetAtTime(0, t, 0.05); }
+    if (!on) { const t = this.ctx!.currentTime; for (const g of [this.carveG, this.windG, this.grindG, this.rumbleG, this.scrapeG]) g.gain.setTargetAtTime(0, t, 0.05); }
   }
 
-  /** Continuous beds, called every frame. */
-  bed(speedNorm: number, carve: number, airborne: boolean, surface: string, grinding: boolean, rumble: number): void {
+  /** Continuous beds, called every frame. `wind` adds a storm on top (whiteouts). */
+  bed(speedNorm: number, carve: number, airborne: boolean, surface: string, grinding: boolean, rumble: number, wind = 0): void {
     if (!this.ready || !this.live) return;
-    const now = this.ctx!.currentTime;
-    if (airborne || grinding) this.carveG.gain.setTargetAtTime(0, now, 0.03);
+    const now = this.ctx!.currentTime, ice = surface === 'ice', powder = surface === 'powder';
+    if (airborne || grinding) { this.carveG.gain.setTargetAtTime(0, now, 0.03); this.scrapeG.gain.setTargetAtTime(0, now, 0.03); }
     else {
-      const base = surface === 'ice' ? 2100 : surface === 'powder' ? 480 : 950, q = surface === 'ice' ? 3.2 : surface === 'powder' ? 0.7 : 1.4;
+      const base = ice ? 2100 : powder ? 380 : 950, q = ice ? 3.2 : powder ? 0.6 : 1.4;
       this.carveF.Q.setTargetAtTime(q, now, 0.05);
-      this.carveF.frequency.setTargetAtTime(base + speedNorm * 650 + carve * 1150, now, 0.04);
-      this.carveG.gain.setTargetAtTime(Math.min(0.2, speedNorm * 0.05 + carve * 0.15), now, 0.04);
+      this.carveF.frequency.setTargetAtTime(base + speedNorm * (powder ? 260 : 650) + carve * (powder ? 400 : 1150), now, 0.04);
+      // Powder: a deep, soft whoosh that swells with speed. Ice: thin hiss plus a sharp scrape on every edge.
+      this.carveG.gain.setTargetAtTime(Math.min(0.22, powder ? 0.05 + speedNorm * 0.09 + carve * 0.06 : speedNorm * 0.05 + carve * 0.15), now, 0.04);
+      this.scrapeG.gain.setTargetAtTime(ice ? Math.min(0.16, 0.025 + carve * 0.14 + speedNorm * 0.03) : 0, now, 0.03);
+      this.scrapeF.frequency.setTargetAtTime(2600 + carve * 2400, now, 0.04);
     }
-    this.windG.gain.setTargetAtTime(Math.min(0.17, (airborne ? 0.09 : 0) + Math.max(0, speedNorm - 0.5) * 0.15), now, 0.06);
+    if (now > this.muffleUntil) this.muffleF.frequency.setTargetAtTime(powder && !airborne ? 1500 : 18000, now, powder ? 0.25 : 0.12);
+    this.windG.gain.setTargetAtTime(Math.min(0.24, (airborne ? 0.09 : 0) + Math.max(0, speedNorm - 0.5) * 0.15 + wind * 0.14), now, 0.06);
     this.windF.frequency.setTargetAtTime(380 + speedNorm * 700 + (airborne ? 260 : 0), now, 0.06);
     this.grindG.gain.setTargetAtTime(grinding ? 0.08 : 0, now, 0.02);
     if (grinding) this.grindO.frequency.setTargetAtTime(190 + speedNorm * 140, now, 0.04);
@@ -121,10 +134,33 @@ export class AudioEngine {
   cash(): void { [988, 1319].forEach((f, i) => this.tone(f, f, 0.14, 'square', 0.05, i * 0.07)); }
   flake(n: number): void { const f = 1046 * Math.pow(2, (Math.min(n, 12) * 2) / 12); this.tone(f, f * 1.01, 0.12, 'sine', 0.08); }
   token(n: number): void { const f = 784 * Math.pow(2, (Math.min(n, 10) * 2) / 12); this.tone(f, f * 1.5, 0.16, 'triangle', 0.12); this.tone(f * 2, f * 2, 0.1, 'sine', 0.05, 0.05); }
-  near(): void { this.noise(0.3, 3000, 600, 0.09, 2); }
-  carve(): void { this.noise(0.22, 2600, 700, 0.06); }
-  /** Skating push: a short swish, pitched by foot; a weak same-foot push is quieter. */
-  stride(k: number): void { this.noise(0.13, k > 0 ? 2100 : 1700, 500, 0.035 + Math.abs(k) * 0.03, 1.4); }
+  /** Near miss: a pass-by whoosh and a crisp bell that climbs with the chain. Razor passes ring brighter. */
+  near(chain: number, razor: boolean): void {
+    const f = 1318 * Math.pow(2, (Math.min(chain - 1, 7) * 2) / 12);
+    this.noise(0.28, 3200, 500, 0.1, 2);
+    this.tone(f, f, 0.5, 'sine', razor ? 0.13 : 0.09);
+    this.tone(f * 2.01, f * 2, 0.3, 'sine', razor ? 0.06 : 0.035, 0.005);
+    if (razor) { this.tone(f * 1.5, f * 1.5, 0.45, 'triangle', 0.05, 0.06); this.tone(90, 45, 0.25, 'sine', 0.18); }
+  }
+  /** Edge change: a swish, brighter for a well-timed turn. */
+  carve(q: number): void { this.noise(0.2, 2200 + q * 1400, 700, 0.04 + q * 0.04); if (q > 0.8) this.tone(1760, 1760, 0.06, 'sine', 0.025, 0.03); }
+  coin(n: number): void { const f = 1568 * Math.pow(2, (Math.min(n, 8) * 2) / 12); this.tone(f, f, 0.08, 'square', 0.04); this.tone(f * 1.5, f * 1.5, 0.12, 'square', 0.035, 0.05); }
+  chest(): void { [784, 988, 1175, 1568, 1976].forEach((n, i) => this.tone(n, n, 0.22, 'square', 0.05, i * 0.06)); this.cheer(); }
+  /** Entering a new zone of the mountain: a low horn swell. */
+  zone(): void { this.tone(196, 196, 0.9, 'triangle', 0.08); this.tone(294, 294, 0.9, 'triangle', 0.06, 0.12); }
+  /** An avalanche lets go: a crack and a roar. */
+  slide(): void { this.noise(0.12, 4000, 1500, 0.2, 1); this.noise(1.6, 300, 60, 0.3, 0.5, 0.05); this.tone(70, 40, 1.2, 'sawtooth', 0.1, 0.05); }
+  ice(): void { this.noise(0.35, 5200, 2600, 0.09, 6); }
+  powder(): void { this.noise(0.45, 520, 180, 0.12, 0.6); }
+  /** Pull the whole mix under water for a moment (slow-motion beats). */
+  muffle(seconds: number): void {
+    if (!this.ready) return;
+    const now = this.ctx!.currentTime;
+    this.muffleUntil = now + seconds;
+    this.muffleF.frequency.cancelScheduledValues(now);
+    this.muffleF.frequency.setTargetAtTime(700, now, 0.01);
+    this.muffleF.frequency.setTargetAtTime(18000, now + seconds, 0.08);
+  }
   count(go: boolean): void { this.tone(go ? 880 : 440, go ? 880 : 440, go ? 0.45 : 0.16, 'square', 0.07); }
   flow(): void { [523, 659, 784, 1046, 1318].forEach((n, i) => this.tone(n, n * 1.01, 0.3, 'triangle', 0.08, i * 0.05)); }
   finish(): void { [523, 659, 784, 1046].forEach((n, i) => this.tone(n, n * 1.02, 0.25, 'triangle', 0.14, i * 0.1)); this.cheer(); }

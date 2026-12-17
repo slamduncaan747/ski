@@ -7,10 +7,17 @@ import { COURSES, findEvent } from '../src/world/courses';
 const result = (o: Partial<RunResult> = {}): RunResult => ({
   kind: 'race', failed: false, metric: 50, higherIsBetter: false, headline: '', detail: '', stars: 1, time: 50, score: 0,
   place: null, goals: null, tricks: 0, bestCombo: 0, nearMisses: 0, crashes: 0, gaps: [], flakes: [], secret: false,
-  penguins: 0, beatYeti: false, ghost: null, ...o,
+  penguins: 0, coins: 0, beatYeti: false, ghost: null, ...o,
 });
 
 describe('progression', () => {
+  it('banks coins picked up during the run', () => {
+    const s = defaultSave(), { course: c, event: e } = findEvent('pine-race')!;
+    const r = applyResult(s, c, e, result({ stars: 0, coins: 23 }));
+    expect(r.coins).toBe(COIN.finish + 23);
+    expect(r.lines.some(l => l.label.startsWith('Coins collected'))).toBe(true);
+  });
+
   const { course, event } = findEvent('pine-race')!;
 
   it('awards stars once and only improves', () => {

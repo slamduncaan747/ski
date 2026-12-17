@@ -12,6 +12,8 @@ export interface BotOpts {
   seed: number;
   gates?: Gate[];
   pickups?: Pickup[];
+  /** 0..1: at forks, 0.5 and up takes the narrow chute instead of the groomed lane. */
+  risk?: number;
 }
 
 /**
@@ -111,13 +113,21 @@ export class Bot {
         desired = d > L ? f.x : s.x + (f.x - s.x) * (L / Math.max(d, 2));
       }
     }
+    // Forks: commit to a lane well before the ridge rises between them.
+    const fork = T.forkAt(zA) ?? T.forkAt(zA + 35);
+    if (fork && !(gate && gate.z - s.z < 60)) {
+      const chute = (this.opts.risk ?? 0) >= 0.5, f = Math.max(fork.f, 0.7) / fork.f;
+      const lane = (chute ? fork.chute : fork.groom) * f;
+      if (!chasing || Math.abs(desired - T.cx(zA) - lane) > (chute ? fork.chuteW : fork.groomW)) desired = T.cx(zA) + lane;
+    }
     let best = desired, bestCost = Infinity;
-    for (let off = -16; off <= 16; off += 2) {
+    const span = fork ? 8 : 16;
+    for (let off = -span; off <= span; off += 2) {
       const cand = desired + off;
       // Hysteresis: sticking with the current line stops it dithering left-right-left in front of a tree.
       let cost = Math.abs(off) * 0.12 + Math.abs(cand - this.planX) * 0.09;
-      const lx = cand - T.cx(zA);
-      if (Math.abs(lx) > half + 3) cost += 4 + (Math.abs(lx) - half) * 0.4;
+      const pd = T.pisteDist(cand, zA);
+      if (pd > 3) cost += 4 + pd * 0.4;
       for (let t = 0.1; t <= 1.01; t += 0.1) {
         const px = s.x + (cand - s.x) * t, pz = s.z + L * t;
         for (const o of W.near(px, pz, 3.5, this.buf)) {

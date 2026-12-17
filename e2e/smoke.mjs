@@ -62,7 +62,10 @@ try {
     await page.click('#resMap');
     await page.waitForSelector('#map:not(.hidden)');
     const cards = await page.locator('.course').count();
-    if (cards !== 5) throw new Error(`expected 5 courses, saw ${cards}`);
+    if (cards !== 6) throw new Error(`expected 6 courses, saw ${cards}`);
+    // One star from the lesson opens the flagship mountain.
+    const open = await page.locator('.course:not(.locked)').count();
+    if (open < 2) throw new Error(`expected the summit to unlock after the lesson, ${open} course(s) open`);
     await shot('4-map');
   });
   await step('pauses and resumes a run', async () => {

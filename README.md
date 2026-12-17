@@ -1,7 +1,8 @@
 # Alpine Apex
 
 An arcade downhill skiing game for the browser, built with three.js and TypeScript. Carve
-through five mountains, race rivals, outrun avalanches, link trick combos in the terrain park
+through six mountains, from a 2.4 km summit-to-village descent to a terrain park. Race rivals,
+pick your line at forks, outrun avalanches, push through whiteouts, gamble on one more rotation,
 and spend your winnings on skis and outfits.
 
 ## Playing
@@ -18,31 +19,52 @@ are relative, so it runs from any static host or sub-folder.
 
 | Action | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
-| Steer | A / D or ← / → | Left stick, D-pad | Hold the left or right side |
-| Speed | W or ↑ (tuck) | Stick up, RT (tuck) | Tap left and right in turn (skate) |
+| Carve | A / D or ← / → | Left stick, D-pad | Hold the left or right side |
+| Tuck for speed | W or ↑ | Stick up, RT | Hold both sides |
 | Brake (with steer: power slide) | S or ↓ | Stick down, LT | Hold a side and drag down |
-| Jump: hold to crouch, release to pop | Space | A | Tap both sides together |
-| Grab, held in the air | Shift, J or K | X, B or RB | Hold both sides |
-| Spin and flip in the air | Steer, tuck or brake | Stick | Hold a side; drag up or down |
+| Jump: hold to crouch, release to pop | Space | A | Hold both, lift both together |
+| Grab, held in the air | Shift, J or K | X, B or RB | Let go of everything |
+| Spin and flip in the air | Steer, tuck or brake | Stick | Hold a side to spin, both to backflip |
 | Reset to the piste | Q | LB | ↺ |
 | Restart the run | R | Y | |
 | Pause | Esc or P | Start | ❚❚ |
 | Camera | C | Back | |
 
-On touch screens, each tap is a skating stride: alternate sides, and the faster you tap the faster
-you go, with diminishing returns as you near top speed. Two taps that land at almost the same
-moment count as a jump, so rushing the rhythm can throw you into the air. Settings → Touch switches
-to the classic layout of drag-to-steer plus on-screen buttons.
+On touch screens every input is a hold. The edge bites harder the longer you hold a side, so short
+holds steer gently. Holding both sides tucks and loads a jump: lift both fingers within a tenth of a
+second of each other to pop, or lift one first to roll out of the tuck into a carve without jumping.
+In the air the skier straightens up the moment you let go, so every rotation is a bet against the
+landing. Settings → Touch switches to the classic layout of drag-to-steer plus on-screen buttons.
 
 Combining a grab with tuck or brake gives a nose or tail grab, and with steering an indy.
 Release a jump right at a kicker's lip for a perfect pop. Land straight, and keep moving
 between tricks to bank the combo before its timer runs out.
+
+### What makes a run
+
+- **Carve rhythm.** Switching edges at the right moment (not too twitchy, not too lazy) pumps
+  speed and builds a rhythm streak; holding one edge too long chatters and scrubs speed.
+- **Snow.** Groomed piste grips. Ice is fast but slides wide and scrapes. Powder off the piste
+  bogs you down under a heavy spray.
+- **Close calls.** Skimming a tree or rock triggers a slow-motion flash and a chime, a speed
+  burst and combo points. Chain them for a multiplier. Clean carves, landings and close calls
+  fill the **flow** meter, which pulls the camera back and raises your top speed.
+- **The greed mechanic.** Each full rotation in the air adds ×1 to that trick's multiplier.
+  The landing ring shows how long until you touch down. Still rotating when it runs out means
+  over-rotating, a wipeout that loses the whole combo.
+- **Forks.** The mountain splits around forested ridges: a wide groomed lane lined with coins, or a
+  tight icy chute, rock-lined and nearer the fall line, with a ×2 gate or a chest. The chute is
+  faster if you hold it.
+- **Zones.** Longer mountains are built from named zones that change the pressure: exposed
+  ridges, dense timberline, whiteouts where glowing beacons are all you can see, and avalanche
+  sections that release behind you and chase you to the bottom.
 
 ### The career
 
 | Mountain | Stars to unlock | Events |
 | --- | --- | --- |
 | Bunny Hollow | 0 | Lesson, slalom, snowflake hunt |
+| The Long Way Down | 1 | Summit-to-village race, rivals, big-mountain freestyle, village slalom |
 | Pinecrest Glades | 3 | Time trial against your ghost, rivals race, giant slalom |
 | Sunset Park | 8 | Slopestyle, token lines, rivals race |
 | Glacier Gorge | 15 | Avalanche escape, rivals race, time trial |
@@ -97,6 +119,11 @@ interpolates between fixed steps, and `App` wires the pieces together.
 Courses are data, in `src/world/courses/*.ts`. A `CourseDef` describes the centreline, the slope
 profile (`slopes: [z, gradient]`), terrain features (cliffs, gullies, mounds, rollers, pipes),
 kickers, rails, trees, props and its events. Register it in `src/world/courses/index.ts`.
+
+Bigger mountains add `zones` (`open` ridges, `whiteout`, `avalanche`, forest density), `fork`
+features with a chute and a groomed lane, `ice` patches, and `alt` for the altitude readout.
+`src/world/courses/summit.ts` uses all of them. Keep slalom gates and pickup lines out of fork
+stretches.
 
 Star thresholds are checked by `tests/calibrate.test.ts`, which plays every event with a
 "strong" bot (full skill, tricks) and a "casual" one (sloppier lines, never tucks). It requires

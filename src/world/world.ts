@@ -1,6 +1,6 @@
 import { clamp, lerp, makeRng, smooth } from '../core/math';
 import { Terrain, type Pad } from './terrain';
-import type { CourseDef, EventDef, GapDef, PickupSpec, Surface } from './types';
+import type { CourseDef, EventDef, GapDef, PickupSpec, Surface, ZoneDef } from './types';
 
 export type ObstacleKind = 'tree' | 'rock' | 'post' | 'hut';
 export interface Obstacle { id: number; x: number; z: number; r: number; kind: ObstacleKind }
@@ -90,6 +90,12 @@ export class World {
   }
 
   get length(): number { return this.def.length; }
+  /** The zone covering z, if the course has zones. */
+  zoneAt(z: number): ZoneDef | null {
+    let out: ZoneDef | null = null;
+    for (const zn of this.def.zones ?? []) if (z >= zn.z) out = zn;
+    return out;
+  }
   cx(z: number): number { return this.terrain.cx(z); }
   heightAt(x: number, z: number): number { return this.terrain.heightAt(x, z); }
   surfaceAt(x: number, z: number): Surface { return this.terrain.surfaceAt(x, z); }
@@ -101,7 +107,7 @@ export class World {
     for (const k of this.kickers) {
       const dz = z - k.z;
       if (Math.abs(dz) > k.len / 2 || Math.abs(x - k.x) >= k.hw) continue;
-      y += k.h * Math.pow((dz + k.len / 2) / k.len, 1.7);
+      y += k.h * Math.pow(Math.max(0, (dz + k.len / 2) / k.len), 1.7);
       this.ramp = k;
     }
     return y;
@@ -145,6 +151,7 @@ export class World {
       if (p.kind === 'sign' || p.kind === 'snowman') C.push({ x: T.cx(p.z) + p.lx, z: p.z, r: 4 });
       if (p.kind === 'penguins') C.push({ x: T.cx(p.z) + p.lx, z: p.z, r: p.r + 6 });
     }
+    for (const f of T.forks) C.push({ x: T.cx(f.z0 + 18), z: f.z0 + 18, r: 5 });
     for (const f of d.features) {
       if (f.kind === 'lake') C.push({ x: T.cx(f.z) + f.lx, z: f.z, r: f.r + 7 });
       if (f.kind === 'gully') for (let z = f.z0 - 16; z <= f.z1 + 16; z += 5) C.push({ x: T.cx(z) + f.lx, z, r: f.w + 6 });
@@ -179,17 +186,19 @@ export class World {
     const step = 3.4;
     for (let z = -70; z < d.length + 200; z += step) for (let x = T.x0 + 8; x < T.x1 - 8; x += step) {
       const jx = x + (rnd() - 0.5) * 3, jz = z + (rnd() - 0.5) * 3;
-      const lx = jx - T.cx(jz), alx = Math.abs(lx), inPiste = alx < d.pisteW + 1.5;
+      const lx = jx - T.cx(jz), alx = Math.abs(lx), pd = T.pisteDist(jx, jz), inPiste = pd < 1.5;
       const r1 = rnd(), r2 = rnd(), r3 = rnd();
-      if (inPiste && (glade <= 0 || jz < 40 || jz > d.length - 60)) continue;
+      const fk = T.forkAt(jz), chute = !!fk && Math.abs(lx - fk.chute) < fk.chuteW + 1.5;
+      if (inPiste && (glade <= 0 || jz < 40 || jz > d.length - 60 || chute || fk)) continue;
       if (this.cleared(jx, jz)) continue;
       const s = T.slopeAt(jx, jz);
       if (s > 0.95) continue;
       const alt = 0.25 + 0.75 * smooth((jz - startZ) / 160);
       const patch = Math.sin(jx * 0.045) * Math.sin(jz * 0.037) + Math.sin(jx * 0.013 + jz * 0.021);
-      let p = alt * d.trees.density * (patch > -0.3 ? 0.32 : 0.07);
-      if (inPiste) p = glade * 0.05 * (alx < 5 ? 0.3 : 1);
-      else if (alx < d.pisteW + 8) p *= 0.55;
+      let p = alt * d.trees.density * (this.zoneAt(jz)?.trees ?? 1) * (patch > -0.3 ? 0.32 : 0.07);
+      if (inPiste) p = glade * 0.05 * (alx < 5 ? 0.3 : 1) * Math.min(1, this.zoneAt(jz)?.trees ?? 1);
+      else if (fk && fk.ridgeW > 0 && Math.abs(lx - fk.ridge) < fk.ridgeW) p = 0.4 * fk.f; // the ridge between the lanes is thick forest
+      else if (pd < 8) p *= 0.55;
       if (alx > T.wallW(jz) + 50) p *= 0.4;
       if (r1 < p) tree(jx, jz, 0.75 + r2 * 0.65, r3 < 0.03);
       else if (!inPiste && r2 < 0.005 + (1 - alt) * 0.012) rock(jx, jz, 1 + r3 * 2);
@@ -200,6 +209,15 @@ export class World {
       if (!this.cleared(tx, tz)) tree(tx, tz, 0.8 + rnd() * 0.3, false);
     }
     for (const [lx, z, s] of d.rocks) rock(T.cx(z) + lx, z, s);
+    // Fork chutes are lined with rocks: tight, and close calls everywhere.
+    for (const f of T.forks) for (let z = f.z0 + 50; z < f.z1 - 45; z += 6.5) {
+      const fk = T.forkAt(z);
+      if (!fk || fk.f < 0.8) continue;
+      for (const sd of [-1, 1]) if (rnd() < 0.55) {
+        const x = T.cx(z) + fk.chute + sd * (fk.chuteW + 1.6 + rnd() * 1.6);
+        if (!this.cleared(x, z)) rock(x, z + (rnd() - 0.5) * 3, 0.7 + rnd() * 0.8);
+      }
+    }
     for (const f of d.features) if (f.kind === 'cliff') for (let lx = f.lx0 + 4; lx < f.lx1 - 2; lx += 10) rock(T.cx(f.z) + lx + rnd() * 4, f.z + 5 + rnd() * 2, 1.2 + rnd() * 1.4);
   }
 
@@ -238,6 +256,18 @@ export class World {
       } else if (s.kind === 'rails') {
         for (const r of this.rails) add(r.x, (r.y0 + r.y1) / 2 + 1.3, r.z);
       }
+    }
+    return out;
+  }
+
+  /** Coins down the groomed lane of every fork. */
+  forkCoins(prefix: string): Pickup[] {
+    const T = this.terrain, out: Pickup[] = [];
+    for (const f of T.forks) for (let z = f.z0 + 55; z < f.z1 - 50; z += 9) {
+      const fk = T.forkAt(z);
+      if (!fk || fk.f < 0.8) continue;
+      const x = T.cx(z) + fk.groom + Math.sin(z * 0.05) * fk.groomW * 0.35;
+      out.push({ x, y: this.rideY(x, z) + 1.2, z, got: false, key: `${prefix}:coin:${Math.round(x)},${Math.round(z)}` });
     }
     return out;
   }

@@ -1,7 +1,25 @@
 import { clamp, fbm, lerp, smooth } from '../core/math';
-import type { CourseDef, Surface } from './types';
+import type { CourseDef, Surface, TerrainFeature, ZoneDef } from './types';
 
 export interface Pad { x: number; z: number; r: number; edge: number; drop?: number }
+export type ForkDef = Extract<TerrainFeature, { kind: 'fork' }>;
+type IceDef = Extract<TerrainFeature, { kind: 'ice' }>;
+
+/** Where a fork stands at some z: how far it has opened (0..1) and where its two lanes are (lx). */
+export interface ForkState {
+  def: ForkDef;
+  /** 0 before it splits, 1 once fully open. */
+  f: number;
+  /** Lane centre offsets from the centreline (always >= 0): the groomed lane swings wide, the chute stays closer to the fall line. */
+  offG: number; offC: number;
+  /** Centre (lx) and half-width of the groomed lane and of the chute. */
+  groom: number; groomW: number;
+  chute: number; chuteW: number;
+  /** The forested ridge between the lanes: centre (lx) and half-width, which is <= 0 while the lanes still overlap. */
+  ridge: number; ridgeW: number;
+}
+
+const FORK_RAMP = 45;
 
 /**
  * Heightfield for one course: a 1 m grid sampled from an analytic shape
@@ -18,9 +36,15 @@ export class Terrain {
   readonly data: Float32Array;
   private readonly prof: Float32Array;
   private readonly lakes: { x: number; z: number; r: number }[] = [];
+  readonly forks: ForkDef[];
+  private readonly ice: IceDef[];
+  private readonly zones: ZoneDef[];
 
   constructor(def: CourseDef, pads: Pad[] = []) {
     this.def = def;
+    this.forks = def.features.filter((f): f is ForkDef => f.kind === 'fork');
+    this.ice = def.features.filter((f): f is IceDef => f.kind === 'ice');
+    this.zones = def.zones ?? [];
     const ampSum = def.center.reduce((a, c) => a + Math.abs(c[0]), 0);
     const half = Math.ceil(def.wall.w + def.wall.amp + 105 + ampSum);
     this.x0 = -half; this.x1 = half;
@@ -61,6 +85,39 @@ export class Terrain {
     return x;
   }
 
+  /** The fork the run is split by at z, if any. */
+  forkAt(z: number): ForkState | null {
+    for (const def of this.forks) {
+      if (z <= def.z0 || z >= def.z1) continue;
+      const f = smooth((z - def.z0) / FORK_RAMP) * (1 - smooth((z - def.z1 + FORK_RAMP) / FORK_RAMP));
+      if (f <= 0) return null;
+      const offG = def.split * f, offC = (def.chuteSplit ?? def.split * 0.55) * f, groomW = def.laneW ?? this.def.pisteW * 0.62, chuteW = def.chuteW ?? 5;
+      // Along u = lx * chute the groomed lane's inner edge is at a, the chute's at b; the ridge fills the gap.
+      const a = groomW - offG, b = offC - chuteW;
+      return { def, f, offG, offC, groom: -def.chute * offG, groomW, chute: def.chute * offC, chuteW, ridge: (def.chute * (a + b)) / 2, ridgeW: (b - a) / 2 };
+    }
+    return null;
+  }
+
+  /** 0..1: how much the zone at z wants an open ridge instead of a valley. Blends over 260 m, so walls rise gradually. */
+  openAt(z: number): number {
+    let o = this.zones[0]?.open ?? 0;
+    for (let i = 1; i < this.zones.length; i++) o = lerp(o, this.zones[i].open ?? 0, smooth((z - this.zones[i].z + 130) / 260));
+    return o;
+  }
+
+  /**
+   * Signed lateral distance (m) from the groomed run at (x, z): negative inside it. Fork-aware, so the ridge
+   * between the lanes counts as outside.
+   */
+  pisteDist(x: number, z: number): number {
+    const lx = x - this.cx(z), W = this.def.pisteW, fk = this.forkAt(z);
+    if (!fk) return Math.abs(lx) - W;
+    const u = lx * fk.def.chute, outG = Math.max(fk.offG + fk.groomW, W * (1 - fk.f)), outC = Math.max(fk.offC + fk.chuteW, W * (1 - fk.f));
+    const d = Math.max(-u - outG, u - outC);
+    return fk.ridgeW > 0 ? Math.max(d, fk.ridgeW - Math.abs(lx - fk.ridge)) : d;
+  }
+
   /** Yaw of the run direction (0 = straight down +z). */
   fallYaw(z: number): number {
     return Math.atan2(this.cx(z + 18) - this.cx(z - 18), 36);
@@ -79,10 +136,22 @@ export class Terrain {
   /** The analytic terrain shape before pads. */
   private shape(x: number, z: number): number {
     const d = this.def, lx = x - this.cx(z), alx = Math.abs(lx);
-    let h = this.profAt(z) + lx * lx * 0.0006;
+    const open = this.openAt(z);
+    let h = this.profAt(z) + lx * lx * 0.0006 * (1 - open);
     const e = Math.min(alx - this.wallW(z), 85);
-    if (e > 0) h += e * e * 0.011 + e * 0.3;
-    const piste = 1 - smooth((alx - d.pisteW) / 16);
+    if (e > 0) h += (e * e * 0.011 + e * 0.3) * (1 - open) * (d.wall.h ?? 1);
+    // Open zones: no valley walls; the mountain falls away either side of a broad ridge.
+    const e2 = alx - d.pisteW - 16;
+    if (open > 0 && e2 > 0) h -= open * (e2 * 0.45 + e2 * e2 * 0.004);
+    const fk = this.forkAt(z);
+    if (fk) {
+      // A forested ridge splits the run; the chute side is a narrow trench with raised rims.
+      const q = (lx - fk.ridge) / (fk.ridgeW + 4);
+      if (fk.ridgeW > 0 && q * q < 1) h += (fk.def.ridge ?? 5) * fk.f * smooth(fk.ridgeW / 6) * Math.pow(1 - q * q, 0.8);
+      const dd = Math.abs(lx - fk.chute), w = fk.chuteW;
+      if (dd < w + 5) h += fk.f * (dd < w ? -2.4 * (1 - (dd / w) ** 2) : 1.2 * Math.sin((Math.PI * (dd - w)) / 5));
+    }
+    const piste = 1 - smooth((fk ? this.pisteDist(x, z) : alx - d.pisteW) / 16);
     h += d.bumps * (0.3 * piste + (1 - piste)) * fbm(x / 34, z / 34, 3, d.seed);
     h += d.bumps * 0.9 * Math.sin(x * 0.028 + z * 0.009) * Math.sin(z * 0.017 + 0.5);
     if (z < -24) h += (z + 24) * (z + 24) * 0.014;
@@ -158,8 +227,18 @@ export class Terrain {
     return false;
   }
 
+  onIce(x: number, z: number): boolean {
+    if (this.onLake(x, z)) return true;
+    for (const p of this.ice) {
+      const dx = (x - this.cx(p.z) - p.lx) / p.r, dz = (z - p.z) / (p.rz ?? p.r);
+      if (dx * dx + dz * dz < 1) return true;
+    }
+    const fk = this.forkAt(z);
+    return !!fk && fk.f > 0.5 && Math.abs(x - this.cx(z) - fk.chute) < fk.chuteW + 0.5;
+  }
+
   surfaceAt(x: number, z: number): Surface {
-    if (this.onLake(x, z)) return 'ice';
-    return Math.abs(x - this.cx(z)) > this.def.pisteW + 5 ? 'powder' : 'piste';
+    if (this.onIce(x, z)) return 'ice';
+    return this.pisteDist(x, z) > 5 ? 'powder' : 'piste';
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lerp } from '../core/math';
 import type { Theme } from '../world/types';
 
 export type Quality = 'low' | 'medium' | 'high';
@@ -15,6 +16,7 @@ export class Gfx {
   readonly sunDir = new THREE.Vector3(-0.5, 0.6, 0.6).normalize();
   private sky: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
+  private theme: Theme | null = null;
   private sR = new THREE.Vector3();
   private sU = new THREE.Vector3();
   private tmp = new THREE.Vector3();
@@ -37,11 +39,13 @@ export class Gfx {
       uniforms: {
         top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
         sunC: { value: new THREE.Color() }, sunDir: { value: this.sunDir },
+        cloud: { value: new THREE.Color(0xe9eef5) }, cloudK: { value: 0 },
       },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-      fragmentShader: `uniform vec3 top, mid, hor, sunC, sunDir; varying vec3 vD;
+      fragmentShader: `uniform vec3 top, mid, hor, sunC, sunDir, cloud; uniform float cloudK; varying vec3 vD;
         void main(){ float h = vD.y; vec3 c = mix(hor, mid, smoothstep(-.02, .2, h)); c = mix(c, top, smoothstep(.2, .78, h));
-          float s = max(dot(normalize(vD), sunDir), 0.); c += sunC * (pow(s, 900.) * 2.4 + pow(s, 26.) * .38 + pow(s, 4.) * .14);
+          float s = max(dot(normalize(vD), sunDir), 0.); c += sunC * (pow(s, 900.) * 2.4 + pow(s, 26.) * .38 + pow(s, 4.) * .14) * (1. - cloudK * .85);
+          c = mix(c, cloud, cloudK);
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
@@ -72,8 +76,20 @@ export class Gfx {
     this.resize();
   }
 
+  /** Whiteout 0..1: the sky closes in to flat cloud and the light goes flat. Fog is set by the caller. */
+  setCloud(k: number, color: THREE.Color): void {
+    const t = this.theme;
+    this.skyMat.uniforms.cloudK.value = k;
+    (this.skyMat.uniforms.cloud.value as THREE.Color).copy(color);
+    if (!t) return;
+    this.sun.intensity = lerp(t.sunIntensity, t.sunIntensity * 0.35, k);
+    this.hemi.intensity = lerp(t.hemiIntensity, t.hemiIntensity * 1.35, k);
+  }
+
   applyTheme(t: Theme): void {
+    this.theme = t;
     const u = this.skyMat.uniforms;
+    u.cloudK.value = 0;
     u.top.value.setHex(t.skyTop); u.mid.value.setHex(t.skyMid); u.hor.value.setHex(t.skyHorizon); u.sunC.value.setHex(t.sunColor);
     this.sunDir.set(...t.sunDir).normalize();
     const fog = this.scene.fog as THREE.Fog;

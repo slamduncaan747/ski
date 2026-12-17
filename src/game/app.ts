@@ -3,7 +3,7 @@ import { AudioEngine } from '../audio/audio';
 import { clamp, damp, lerp, wrapAngle } from '../core/math';
 import { CameraRig, type CamTarget } from '../render/camera';
 import { CourseView } from '../render/courseView';
-import { AvalancheView, GateView, PickupView, Puffs, Tracks, Weather } from '../render/fx';
+import { AvalancheView, GateView, PickupView, PrizeView, Puffs, Tracks, Weather } from '../render/fx';
 import { Gfx, type Quality } from '../render/gfx';
 import { disposeTree, nameTag } from '../render/materials';
 import { SkierRig, YetiRig, type PoseState, type RigOpts } from '../render/rig';
@@ -69,11 +69,19 @@ export class App implements MenuHost {
   private orbiting = false;
   private ghostI = 0;
   private smokeAcc = 0;
+  /** Current whiteout strength applied to fog and sky. */
+  private wo = 0;
+  private snowK = 0;
+  private pinV = new THREE.Vector3();
+  private woColor = new THREE.Color(0xe9eef5);
+  /** Slow-motion beat: sim speed multiplier, held for `slowHold` seconds then eased back to 1. */
+  private slow = 1;
+  private slowHold = 0;
   private fpsEl = document.getElementById('fps')!;
   private fps = { t: 0, n: 0, v: 60, show: false, debug: false };
   private pose: PoseState = {
     x: 0, y: 0, z: 0, heading: 0, revert: 0, airPitch: 0, airSpin: 0, tumble: 0, crouch: 0, lean: 0, tuck: 0,
-    grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, push: 0,
+    grabType: null, grabBlend: 0, airborne: false, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, sink: 0,
   };
   private target: CamTarget = { x: 0, y: 0, z: 0, vx: 0, vz: 0, airborne: false, flow: false };
   private ground = (x: number, z: number): number => this.world!.heightAt(x, z);
@@ -89,7 +97,7 @@ export class App implements MenuHost {
     this.weather = new Weather(sc);
     this.input = new Input(this.gfx.renderer.domElement, document.getElementById('touch')!);
     this.input.onAny = () => this.audio.init();
-    this.input.onTap = (x, y, kind, side) => this.hud.ripple(x, y, kind, side);
+    this.input.onMark = m => this.hud.ripple(m.x, m.y, m.kind, m.side);
     addEventListener('pointerdown', () => this.audio.init(), { capture: true });
     this.menus = new Menus(this);
     document.getElementById('pauseBtn')!.onclick = () => this.pause();
@@ -116,7 +124,7 @@ export class App implements MenuHost {
     A.mix = { master: S.master, music: S.music, sfx: S.sfx }; A.applyMix();
     if (this.gfx.quality !== S.quality) this.gfx.setQuality(S.quality as Quality);
     this.cam.style = S.cam;
-    this.input.scheme = S.touch === 'buttons' ? 'buttons' : 'taps';
+    this.input.scheme = S.touch === 'buttons' ? 'buttons' : 'hold';
     document.body.dataset.touch = this.input.scheme;
     this.fps.show = S.fps || this.fps.debug;
     this.fpsEl.classList.toggle('hidden', !this.fps.show);
@@ -249,7 +257,9 @@ export class App implements MenuHost {
     if (run.gates.length) this.runViews.push(new GateView(run.gates, w, sc));
     if (run.tokens.length) this.runViews.push(new PickupView(run.tokens, 'token', sc));
     if (run.flakes.length) this.runViews.push(new PickupView(run.flakes, 'flake', sc));
-    if (run.kind === 'avalanche') this.avalanche = new AvalancheView(w, sc);
+    if (run.coins.length) this.runViews.push(new PickupView(run.coins, 'coin', sc));
+    if (run.prizes.length) this.runViews.push(new PrizeView(run.prizes, sc));
+    if (run.kind === 'avalanche' || w.def.zones?.some(z => z.avalanche)) this.avalanche = new AvalancheView(w, sc);
     this.autopilot = this.autopilotOn ? new Bot(w, { skill: 0.92, line: 0, tricks: true, seed: 9, gates: run.gates, pickups: run.tokens.length ? run.tokens : undefined }) : null;
     this.hud.setup(run, colors);
     this.hud.show(true);
@@ -268,6 +278,7 @@ export class App implements MenuHost {
     for (const v of this.runViews) v.dispose();
     this.runViews = [];
     this.avalanche?.dispose(); this.avalanche = null;
+    if (this.wo || this.snowK) { this.wo = 1; this.snowK = 0; this.applyAtmos(0, 0); this.wo = 0; }
     this.run = null; this.autopilot = null;
     this.hud.show(false); this.hud.clearBanner();
     this.audio.setLive(false);
@@ -282,7 +293,7 @@ export class App implements MenuHost {
   private startAttract(): void {
     if (this.attract || !this.world) return;
     const w = this.world, skier = new Skier(w, skiById(this.save.gear.ski));
-    const bot = new Bot(w, { skill: 0.88, line: 0.2, tricks: true, seed: Math.floor(Math.random() * 1000) });
+    const bot = new Bot(w, { skill: 0.88, line: 0.2, tricks: true, seed: Math.floor(Math.random() * 1000), risk: Math.random() });
     this.attract = { skier, bot, actor: this.makeActor(this.look()), prev: snapOf(skier), frozen: false, slowT: 0 };
     this.resetAttract();
     this.tracks.clear();
@@ -353,7 +364,7 @@ export class App implements MenuHost {
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     this.tickFps(dt);
-    this.input.tapsLive = this.mode === 'play' && !!this.run && !this.run.done && !this.autopilot;
+    this.input.holdLive = this.mode === 'play' && !!this.run && !this.run.done && !this.autopilot;
     const inp = this.input.poll();
     for (const a of this.input.takeActions()) this.onAction(a);
     if (!this.world || !this.view) return;
@@ -366,6 +377,10 @@ export class App implements MenuHost {
     else if (this.attract) this.drawAttract(wdt);
     this.cam.update(Math.max(wdt, 1e-4), this.target, this.world);
     const tg = this.target;
+    if (this.run) {
+      const v = this.pinV.set(tg.x, tg.y + 1, tg.z).project(this.gfx.camera);
+      this.hud.pin((v.x * 0.5 + 0.5) * innerWidth, (-v.y * 0.5 + 0.5) * innerHeight);
+    }
     this.gfx.placeSun(tg.x, tg.y, tg.z);
     this.view.update(this.t, wdt, tg.z, this.run?.penguins);
     this.view.goggles.visible = this.run ? this.run.secretVisible : !this.save.secrets.includes(this.world.def.id);
@@ -378,13 +393,14 @@ export class App implements MenuHost {
 
   private stepRun(dt: number, inp: SkierInput): void {
     const run = this.run!, max = 8 * this.timeScale;
-    this.acc += dt * this.timeScale;
+    if (this.slowHold > 0) this.slowHold -= dt; else this.slow += (1 - this.slow) * damp(9, dt);
+    this.acc += dt * this.timeScale * this.slow;
     let n = 0;
     while (this.acc >= STEP && n < max) {
       const i = this.autopilot && !run.done ? this.autopilot.think(run.player, STEP) : this.mode === 'play' ? inp : NO_INPUT;
       if (run.coach) run.coach.device = this.coachDevice();
       run.tick(STEP, i);
-      if (i === inp) this.input.consumeStride();
+      if (i === inp) this.input.consumed();
       for (const e of run.events) this.onRunEvent(e);
       run.events.length = 0;
       this.acc -= STEP; n++;
@@ -401,6 +417,13 @@ export class App implements MenuHost {
   private coachDevice(): CoachDevice {
     const d = this.input.lastDevice;
     return d === 'touch' ? this.input.scheme : d;
+  }
+
+  /** A slow-motion beat (near misses): time drops to `scale` for `dur` real seconds. */
+  private slowmo(scale: number, dur: number): void {
+    if (this.autopilot) return;
+    this.slow = Math.min(this.slow, scale); this.slowHold = Math.max(this.slowHold, dur);
+    this.audio.muffle(dur + 0.05);
   }
 
   private stepAttract(dt: number): void {
@@ -432,7 +455,7 @@ export class App implements MenuHost {
     P.lean = lerp(p.lean, s.lean, k);
     P.revert = s.revert; P.tumble = s.tumble; P.crouch = s.crouch; P.tuck = s.tuck;
     P.grabType = s.grabType; P.grabBlend = act.grab; P.airborne = s.airborne; P.grinding = s.grinding;
-    P.brake = s.brake; P.slide = s.slide; P.vx = s.vx; P.vz = s.vz; P.flowT = s.flowT; P.push = s.push;
+    P.brake = s.brake; P.slide = s.slide; P.vx = s.vx; P.vz = s.vz; P.flowT = s.flowT; P.sink = s.sink;
     return P;
   }
 
@@ -441,16 +464,19 @@ export class App implements MenuHost {
     act.rig.pose(P, dt, this.ground);
     if (dt > 0) {
       this.tracks.stamp(id, s.x, s.z, s.heading, this.ground, !s.grounded);
-      // Snow spray off the outside edge of the turn.
+      // Snow spray off the outside edge of the turn: heavy plumes in powder, fine glittering chips on ice.
       if (s.grounded && s.speed > 3) {
-        const rate = (s.sprayK * 60 + (s.surface === 'powder' ? 30 : 0) + (s.tuck > 0.5 ? 4 : 0)) * (mine ? 1 : 0.5) * (this.gfx.quality === 'low' ? 0.5 : 1);
+        const pow = s.surface === 'powder', ice = s.surface === 'ice', q = this.gfx.quality === 'low' ? 0.5 : 1;
+        const rate = (s.sprayK * (ice ? 50 : 60) + (pow ? 22 + s.speed * 1.4 : 0) + (s.tuck > 0.5 ? 4 : 0)) * (mine ? 1 : 0.5) * q;
         act.spray += rate * dt;
         const side = -(Math.sign(s.lean) || 1), lx = Math.cos(s.heading), lz = -Math.sin(s.heading), fx = Math.sin(s.heading), fz = Math.cos(s.heading);
         const col = this.course!.theme.snowLit;
         while (act.spray >= 1) {
           act.spray--;
           const out = 2 + s.sprayK * 4;
-          this.puffs.emit(P.x - fx * 0.5, P.y - 0.1, P.z - fz * 0.5, s.vx * 0.3 + lx * side * out, 1.2 + s.sprayK * 2.4, s.vz * 0.3 + lz * side * out, 1, 0.45 + s.sprayK * 0.45, col, 0.45, 8);
+          if (pow) this.puffs.emit(P.x - fx * 0.3, P.y - 0.25, P.z - fz * 0.3, s.vx * 0.22 + lx * side * out * 0.5, 2.4 + s.sprayK * 2.8 + Math.random() * 1.6, s.vz * 0.22 + lz * side * out * 0.5, 1, 0.85 + s.sprayK * 0.55 + s.speed * 0.01, col, 0.85, 4.5);
+          else if (ice) this.puffs.emit(P.x - fx * 0.5, P.y - 0.15, P.z - fz * 0.5, s.vx * 0.35 + lx * side * out * 1.3, 0.6 + s.sprayK * 1.4, s.vz * 0.35 + lz * side * out * 1.3, 1, 0.2 + s.sprayK * 0.16, 0xe4f6ff, 0.32, 12);
+          else this.puffs.emit(P.x - fx * 0.5, P.y - 0.1, P.z - fz * 0.5, s.vx * 0.3 + lx * side * out, 1.2 + s.sprayK * 2.4, s.vz * 0.3 + lz * side * out, 1, 0.45 + s.sprayK * 0.45, col, 0.45, 8);
         }
       } else act.spray = 0;
     }
@@ -481,7 +507,7 @@ export class App implements MenuHost {
       this.ghost.root.visible = !!g;
       if (g) {
         const P = this.pose, gy = this.ground(g[0], g[2]);
-        Object.assign(P, { x: g[0], y: g[1], z: g[2], heading: g[3], airSpin: g[4], airPitch: g[5], lean: g[6], crouch: g[7], revert: 0, tumble: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: g[1] - gy > 0.3, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0 });
+        Object.assign(P, { x: g[0], y: g[1], z: g[2], heading: g[3], airSpin: g[4], airPitch: g[5], lean: g[6], crouch: g[7], revert: 0, tumble: 0, tuck: 0, grabType: null, grabBlend: 0, airborne: g[1] - gy > 0.3, grinding: null, brake: false, slide: false, vx: 0, vz: 0, flowT: 0, sink: 0 });
         this.ghost.pose(P, dt, this.ground);
         this.ghost.root.visible = Math.hypot(g[0] - p.x, g[2] - p.z) > 1.5;
         ghostZ = g[2];
@@ -490,14 +516,37 @@ export class App implements MenuHost {
       }
     }
     for (const v of this.runViews) v.update?.(this.t);
-    if (this.avalanche && dt > 0) this.avalanche.update(run.avalancheZ, this.t, this.puffs);
+    if (this.avalanche && dt > 0) this.avalanche.update(run.avalancheZ, this.t, this.puffs, run.avalancheLive);
+    this.applyAtmos(run.whiteout, run.zoneDef?.snow ?? 0);
     this.hud.update(run, dt, { split, ghostZ });
     if (this.mode === 'play') {
       const lead = p.z - run.avalancheZ;
       this.audio.bed(clamp(p.speed / 40, 0, 1.3), Math.min(1, Math.abs(p.lean) * 1.2 + (p.slide ? 0.6 : 0)), p.airborne, p.surface, !!p.grinding,
-        run.kind === 'avalanche' ? clamp((70 - lead) / 70, 0, 1) : 0);
-      this.audio.intensity = clamp((p.speed / 45) * 0.5 + (run.combo.active ? 0.25 : 0) + (p.flowT > 0 ? 0.35 : 0) + (run.kind === 'avalanche' ? 0.3 : 0), 0, 1);
+        run.avalancheLive ? clamp((70 - lead) / 70, 0, 1) : 0, run.whiteout);
+      this.audio.intensity = clamp((p.speed / 45) * 0.5 + (run.combo.active ? 0.25 : 0) + (p.flowT > 0 ? 0.35 : 0) + (run.avalancheLive ? 0.3 : 0), 0, 1);
     }
+  }
+
+  /**
+   * Zone weather: fog closes in, snow thickens and the trail beacons light as a whiteout rolls through;
+   * `snow` adds falling snow on its own. Cheap no-op when there is neither.
+   */
+  private applyAtmos(k: number, snow: number): void {
+    if (!this.course) return;
+    const th = this.course.theme, fog = this.gfx.scene.fog as THREE.Fog;
+    this.snowK += (snow - this.snowK) * 0.02;
+    if (k < 0.002 && this.wo === 0 && this.snowK < 0.002) return;
+    this.wo = k;
+    // Front-loaded: by half strength you can see ~300 m, at full ~70 m and the beacons are all you have.
+    const kk = 1 - (1 - k) ** 3;
+    fog.near = lerp(th.fogNear, 4, kk); fog.far = lerp(th.fogFar, 70, kk);
+    fog.color.setHex(th.fog).lerp(this.woColor, kk);
+    (this.gfx.scene.background as THREE.Color | null)?.setHex(th.skyMid).lerp(this.woColor, kk);
+    this.gfx.setCloud(kk, this.woColor);
+    const base = th.snowfall * (this.save.settings.quality === 'low' ? 0.4 : 1);
+    this.weather.density = Math.min(1, lerp(base, 1, k) + this.snowK);
+    this.view?.setWhiteout(k);
+    if (k < 0.002) this.wo = 0;
   }
 
   private drawAttract(dt: number): void {
@@ -536,6 +585,8 @@ export class App implements MenuHost {
       case 'banner': this.hud.showBanner(e.title, e.sub); break;
       case 'sfx': this.sfx(e.name, e.arg); break;
       case 'shake': if (this.save.settings.shake) this.cam.shake = Math.max(this.cam.shake, e.a); break;
+      case 'slowmo': this.slowmo(e.scale, e.dur); this.cam.punch(e.scale < 0.3 ? 7 : 4); break;
+      case 'flash': this.hud.flash(e.a); break;
       case 'fx': this.fx(e); break;
     }
   }
@@ -548,7 +599,9 @@ export class App implements MenuHost {
       case 'flake': A.flake(Number(arg) || 0); break;
       case 'token': A.token(Number(arg) || 0); break;
       case 'count': A.count(!!arg); break;
-      case 'stride': A.stride(Number(arg) || 0); break;
+      case 'near': { const n = Number(arg) || 1; A.near(n % 100, n >= 100); break; }
+      case 'coin': A.coin(Number(arg) || 0); break;
+      case 'carve': A.carve(Number(arg) || 0); break;
       case 'secret': A.flow(); A.cash(); break;
       default: A[name](); break;
     }
@@ -584,6 +637,9 @@ export class App implements MenuHost {
       case 'token': burst(12, 0xffd25a, 3.5, 0.5, 0.7, -3); break;
       case 'flow': burst(26, 0xb3a6ff, 6, 0.6, 0.8, -1, 1); break;
       case 'secret': burst(40, 0xffd25a, 6, 0.7, 1.2, -2, 3); break;
+      case 'coin': burst(6, 0xffd84a, 2.5, 0.35, 0.5, -3); break;
+      case 'chest': burst(46, 0xffd25a, 7, 0.7, 1.3, -1, 4); burst(20, 0xffffff, 4, 0.5, 0.9, -2, 3); break;
+      case 'multi': burst(36, 0xb3a6ff, 7, 0.6, 1, -1, 2); this.hud.flash(0.35); break;
       case 'penguin': burst(10, 0xffffff, 3, 0.6, 0.6, 6); break;
       case 'respawn': burst(18, 0xffffff, 4, 0.9, 0.7, 4); this.cam.snap(); break;
     }
