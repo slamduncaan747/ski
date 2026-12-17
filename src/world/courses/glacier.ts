@@ -40,6 +40,8 @@ export const GLACIER: CourseDef = {
     { lx: 8, z: 1180, h: 2.6 },
   ],
   rails: [{ lx: -10, z: 780, len: 18, h: 1.1, kind: 'rail' }],
+  boosts: [{ lx: -8, z: 700 }, { lx: 0, z: 1290 }],
+  movers: [{ kind: 'boulder', lx0: 44, z0: 985, lx1: -44, z1: 1030, period: 8 }],
   trees: { density: 1.05, islands: [[0, 430, 4], [-10, 1240, 4], [12, 1000, 3]], startZ: 80 },
   rocks: [[-22, 140, 2.4], [22, 520, 2.2], [-23, 1000, 2], [21, 1290, 2.4]],
   props: [
@@ -84,6 +86,15 @@ export const GLACIER: CourseDef = {
       id: 'glacier-race', kind: 'race', name: 'Ice Box',
       blurb: 'Time trial over the ice and off the cliff. Your ghost is waiting.',
       stars: [54.5, 45.5, 42.5], ghost: true,
+    },
+    {
+      id: 'glacier-power', kind: 'power', name: 'Ice Wars',
+      blurb: 'Power race over the frozen lake and down the icefall. Slicks on ice are pure evil.',
+      stars: [3, 2, 1],
+      rivals: [
+        { ...rival(RIVALS.juno, 0.9), risk: 1 }, { ...rival(RIVALS.mika, 0.92), risk: 0 },
+        { ...rival(RIVALS.sasha, 0.94), risk: 0.5 }, { ...rival(RIVALS.yeti, 0.97), risk: 0.8 },
+      ],
     },
   ],
 };

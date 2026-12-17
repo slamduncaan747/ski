@@ -45,6 +45,8 @@ export const APEX: CourseDef = {
     { lx: -8, z: 1220, len: 20, h: 1.1, kind: 'rail' },
     { lx: 10, z: 1250, len: 16, h: 0.55, kind: 'box' },
   ],
+  boosts: [{ lx: 0, z: 940 }, { lx: -4, z: 1380 }],
+  movers: [{ kind: 'boulder', lx0: -44, z0: 1250, lx1: 44, z1: 1295, period: 7.5 }],
   trees: { density: 1.2, glade: 0.18, islands: [[0, 400, 4], [10, 560, 4], [-6, 900, 4], [8, 1400, 3]], startZ: 120 },
   rocks: [[-24, 180, 2.4], [44, 480, 2.6], [-26, 1100, 2.2], [24, 1540, 2]],
   props: [

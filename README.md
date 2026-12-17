@@ -1,9 +1,11 @@
 # Alpine Apex
 
 An arcade downhill skiing game for the browser, built with three.js and TypeScript. Carve
-through six mountains, from a 2.4 km summit-to-village descent to a terrain park. Race rivals,
+through seven mountains, from a 2.4 km summit-to-village descent to a ski-cross track and a
+terrain park. Race rivals in power-up races, dodge snowcats and rolling snowballs, hit boost pads,
 pick your line at forks, outrun avalanches, push through whiteouts, gamble on one more rotation,
-and spend your winnings on skis and outfits.
+and spend your winnings on skis and outfits. A built-in admin panel and level editor let you
+change any mountain or build your own.
 
 ## Playing
 
@@ -20,21 +22,23 @@ are relative, so it runs from any static host or sub-folder.
 | Action | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
 | Carve | A / D or ← / → | Left stick, D-pad | Hold the left or right side |
-| Tuck for speed | W or ↑ | Stick up, RT | Hold both sides |
+| Run straight in a tuck | W or ↑ | Stick up, RT | Let go |
 | Brake (with steer: power slide) | S or ↓ | Stick down, LT | Hold a side and drag down |
-| Jump: hold to crouch, release to pop | Space | A | Hold both, lift both together |
-| Grab, held in the air | Shift, J or K | X, B or RB | Let go of everything |
+| Jump: hold to crouch, release to pop | Space | A | Hold both for a beat, lift either |
+| Fire your power-up (power races) | E or F | B | Swipe up, or tap the item slot |
+| Grab, held in the air | Shift, J or K | X or RB | Let go of everything |
 | Spin and flip in the air | Steer, tuck or brake | Stick | Hold a side to spin, both to backflip |
 | Reset to the piste | Q | LB | ↺ |
 | Restart the run | R | Y | |
 | Pause | Esc or P | Start | ❚❚ |
 | Camera | C | Back | |
 
-On touch screens every input is a hold. The edge bites harder the longer you hold a side, so short
-holds steer gently. Holding both sides tucks and loads a jump: lift both fingers within a tenth of a
-second of each other to pop, or lift one first to roll out of the tuck into a carve without jumping.
-In the air the skier straightens up the moment you let go, so every rotation is a bet against the
-landing. Settings → Touch switches to the classic layout of drag-to-steer plus on-screen buttons.
+On touch screens every input is a hold. Steering aims the skis: hands off runs them straight down
+the fall line in a tuck, and holding a side carves across the hill, further the longer you hold.
+Holding both sides for a beat loads a jump; lifting either thumb pops it, and a quick switch from
+one side to the other never jumps by accident. In the air the skier straightens up the moment you
+let go, so every rotation is a bet against the landing. Settings → Touch switches to the classic
+layout of drag-to-steer plus on-screen buttons.
 
 Combining a grab with tuck or brake gives a nose or tail grab, and with steering an indy.
 Release a jump right at a kicker's lip for a perfect pop. Land straight, and keep moving
@@ -58,19 +62,50 @@ between tricks to bank the combo before its timer runs out.
 - **Zones.** Longer mountains are built from named zones that change the pressure: exposed
   ridges, dense timberline, whiteouts where glowing beacons are all you can see, and avalanche
   sections that release behind you and chase you to the bottom.
+- **Set pieces.** Glowing boost pads fire you forward. Snowcats groom back and forth across the
+  run and giant snowballs roll down from the trees: dodge them, or jump clean over one for a
+  hurdle bonus. Berms bank the turns on the ski-cross track and whoops send you airborne.
+- **Power races.** Ski through rainbow **?** boxes to roll an item, then swipe up (E on a
+  keyboard) to fire it: a rocket boost, a triple rocket, a homing snowball, an ice slick dropped
+  behind you, a shield, or a bomb that lands on the leader. Rivals use them on you too.
 
 ### The career
 
 | Mountain | Stars to unlock | Events |
 | --- | --- | --- |
-| Bunny Hollow | 0 | Lesson, slalom, snowflake hunt |
-| The Long Way Down | 1 | Summit-to-village race, rivals, big-mountain freestyle, village slalom |
+| Bunny Hollow | 0 | Lesson, slalom, snowflake hunt, Bunny Brawl power race |
+| The Long Way Down | 1 | Summit-to-village race, rivals, Summit Showdown power race, big-mountain freestyle, village slalom |
 | Pinecrest Glades | 3 | Time trial against your ghost, rivals race, giant slalom |
+| Thunder Cross | 5 | Thunder Cup power race, ski-cross heat, time trial |
 | Sunset Park | 8 | Slopestyle, token lines, rivals race |
-| Glacier Gorge | 15 | Avalanche escape, rivals race, time trial |
+| Glacier Gorge | 15 | Avalanche escape, rivals race, time trial, Ice Wars power race |
 | The Apex | 24 | Championship, avalanche, freestyle |
 
 Every mountain also has a free ride, with no clock, hidden snowflakes and a secret to find.
+
+### Admin panel and level editor
+
+**⚙ Admin & level editor** on the title screen opens the admin panel:
+
+- **Cheats:** unlock everything, god mode (no wipeouts), autopilot (a bot skis for you), your top
+  speed, rival pace and how fast power-race boxes refill. Also: grant coins, award every star, reset
+  progress.
+- **Levels:** edit any built-in mountain (your changes sit on top of it, and *Reset to original*
+  drops them), make a new level, or import one.
+
+The editor shows the run top-down and straightened along its centreline, drawn the way you see it
+skiing down: the summit at the top and your left on the left. The strip on the right is the whole
+run with its real bends; tap or drag it to jump. Pick a tool (kicker, rail, boost pad, snowcat,
+rolling snowball, coin trail, rock, tree island, ice, whoops, berm, fork, zone) and tap the run to
+place it. Tap anything to select it, drag its handles to move or reshape it, and tune it in the
+sheet below. The course panel (tap the name) sets the name, sky, length, piste width, steepness,
+twistiness, bumps and forest density, and adds or removes events. **Auto-set star targets** lets
+bots ride each event and sets the thresholds from their results. **▶ Test** saves the level and
+drops you (or a bot) into free ride or any of its events; quitting brings you back to the editor.
+Levels export and import as JSON, so you can move them between devices.
+
+Edits and custom levels live in local storage under `alpine-apex-levels-v1`. Custom levels have
+ids starting with `x-`, and their stars never count towards the career.
 
 ## Development
 
@@ -102,10 +137,11 @@ src/
   core/      math helpers, seeded RNG
   world/     pure data: courses, themes, terrain heightfield, obstacles, kickers, rails, gates
   sim/       headless 60 Hz skier physics, trick scoring, the bot that drives rivals and autopilot
-  game/      App (loop, modes, menus wiring), Run (one event's rules and scoring), save, progress, gear, input
+  game/      App (loop, modes, menus wiring), Run (one event's rules and scoring), Power (power-race items),
+             levels (registry of built-in, edited and custom levels), autorun (headless bot runs), save, progress, gear, input
   render/    three.js: renderer and sky, course meshes, skier rigs, particles, camera rig, static-mesh merging
   audio/     WebAudio synth: music, wind, carving, SFX
-  ui/        DOM HUD, menus, results, formatting
+  ui/        DOM HUD, menus, results, level editor, formatting
 tests/       Vitest unit tests and the calibration suite
 e2e/         Playwright smoke test
 ```
@@ -123,12 +159,19 @@ kickers, rails, trees, props and its events. Register it in `src/world/courses/i
 Bigger mountains add `zones` (`open` ridges, `whiteout`, `avalanche`, forest density), `fork`
 features with a chute and a groomed lane, `ice` patches, and `alt` for the altitude readout.
 `src/world/courses/summit.ts` uses all of them. Keep slalom gates and pickup lines out of fork
-stretches.
+stretches. Set pieces are `boosts`, `movers` (snowcats and rolling snowballs), `berm` features and
+course-wide `coins` trails; `src/world/courses/thunder.ts` shows them, and generates its berms from
+the centreline's curvature. A `power` event can set its own `boxes` rows.
+
+You can also build a course in the in-game editor, export it as JSON and paste the object into a
+course file: the shape is the same, except that the theme is stored by name.
 
 Star thresholds are checked by `tests/calibrate.test.ts`, which plays every event with a
 "strong" bot (full skill, tricks) and a "casual" one (sloppier lines, never tucks). It requires
-that a strong run earns at least one star and that a casual run cannot earn three. Run
-`npm run calibrate` after changing a course and set the thresholds against the table it prints.
+that a strong run earns at least one star and that a casual run cannot earn three. Power races
+are chaotic by design, so they are judged over eight seeds: the strong bot must average at least
+one star and beat the casual one, which may win at most twice. Run `npm run calibrate` after
+changing a course and set the thresholds against the table it prints.
 
 ## Deploying
 

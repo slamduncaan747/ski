@@ -1,5 +1,6 @@
 import { THEMES } from '../themes';
 import type { CourseDef } from '../types';
+import { RIVALS, rival } from './rivals';
 
 /** Course 1: wide, gentle, friendly. Teaches every mechanic. */
 export const BUNNY: CourseDef = {
@@ -31,6 +32,7 @@ export const BUNNY: CourseDef = {
     { lx: -8, z: 300, len: 12, h: 0.5, kind: 'box' },
     { lx: 10, z: 640, len: 14, h: 0.5, kind: 'box' },
   ],
+  boosts: [{ lx: 0, z: 330 }, { lx: -4, z: 640 }],
   trees: { density: 0.9, islands: [[-6, 480, 3]], startZ: 30 },
   rocks: [[-27, 150, 2], [28, 260, 1.8], [-28, 610, 2.2]],
   props: [
@@ -85,6 +87,13 @@ export const BUNNY: CourseDef = {
         { kind: 'arc', lx: 8, z0: 704, z1: 736, n: 4, peak: 4.5, base: 'lip' },
         { kind: 'line', lx0: -22, z0: 760, lx1: 18, z1: 860, n: 6 },
       ],
+    },
+    {
+      id: 'bunny-power', kind: 'power', name: 'Bunny Brawl',
+      blurb: 'Your first power race. Ski through ? boxes, then swipe up (or press E) to fire what you get.',
+      stars: [3, 2, 1],
+      rivals: [{ ...rival(RIVALS.pip, 0.8), risk: 0 }, { ...rival(RIVALS.mika, 0.83), risk: 0.3 }, { ...rival(RIVALS.juno, 0.86), risk: 0.6 }],
+      boxes: [120, 290, 470, 620, 790],
     },
   ],
 };

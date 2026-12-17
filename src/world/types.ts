@@ -55,10 +55,19 @@ export type TerrainFeature =
    * icy chute on the other (`chute` is the side, +1 = +x). The groomed lane swings `split` metres off the
    * centreline; the chute stays nearer the fall line (`chuteSplit`, default 55% of split), so it is the faster line.
    */
-  | { kind: 'fork'; z0: number; z1: number; split: number; chute: 1 | -1; chuteSplit?: number; ridge?: number; laneW?: number; chuteW?: number; prize?: 'gate' | 'chest' };
+  | { kind: 'fork'; z0: number; z1: number; split: number; chute: 1 | -1; chuteSplit?: number; ridge?: number; laneW?: number; chuteW?: number; prize?: 'gate' | 'chest' }
+  /** A banked turn: the snow rises `h` metres up the `side` edge of the piste (+1 = +x) between z0 and z1. */
+  | { kind: 'berm'; z0: number; z1: number; side: 1 | -1; h: number; w?: number };
 
 export interface KickerDef { lx: number; z: number; h: number; hw?: number; len?: number }
 export interface RailDef { lx: number; z: number; len: number; h: number; kind: 'rail' | 'box' | 'log' }
+/** A glowing chevron pad on the snow: ride over it for a burst of speed. */
+export interface BoostDef { lx: number; z: number; w?: number }
+/**
+ * Something big that moves: a snowcat grooming back and forth across the run, or a giant snowball that
+ * rolls down from the side every `period` seconds. Moves between (lx0, z0) and (lx1, z1).
+ */
+export interface MoverDef { kind: 'snowcat' | 'boulder'; lx0: number; lx1: number; z0: number; z1?: number; period?: number; phase?: number }
 
 export type PropDef =
   | { kind: 'hut'; lx: number; z: number; s?: number; ry?: number; roof?: number; sign?: string }
@@ -106,7 +115,7 @@ export interface RivalDef {
   risk?: number;
 }
 
-export type EventKind = 'tutorial' | 'race' | 'rivals' | 'slalom' | 'trick' | 'collect' | 'avalanche';
+export type EventKind = 'tutorial' | 'race' | 'rivals' | 'slalom' | 'trick' | 'collect' | 'avalanche' | 'power';
 
 export interface EventDef {
   id: string;
@@ -116,7 +125,7 @@ export interface EventDef {
   /**
    * Star thresholds, worst to best.
    *  race / slalom: seconds (lower is better)
-   *  trick: points; collect: tokens; tutorial: goals hit; rivals: finishing place (3, 2, 1)
+   *  trick: points; collect: tokens; tutorial: goals hit; rivals / power: finishing place (3, 2, 1)
    *  avalanche: metres of lead at the finish (0 means "just survive")
    */
   stars: [number, number, number];
@@ -125,6 +134,8 @@ export interface EventDef {
   pickups?: PickupSpec[];
   avalanche?: { pace: number; head: number };
   ghost?: boolean;
+  /** Power races: z of each row of item boxes (default: a row every ~170 m). */
+  boxes?: number[];
 }
 
 /** A named stretch of the mountain. Each zone runs from its `z` to the next zone's. */
@@ -181,4 +192,8 @@ export interface CourseDef {
   alt?: number;
   /** Named stretches of the mountain, in order. */
   zones?: ZoneDef[];
+  boosts?: BoostDef[];
+  movers?: MoverDef[];
+  /** Coin trails ridden in every mode but the lesson (1 coin each). */
+  coins?: PickupSpec[];
 }

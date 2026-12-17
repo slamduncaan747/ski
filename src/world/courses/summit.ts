@@ -62,6 +62,13 @@ export const SUMMIT: CourseDef = {
     { lx: -14, z: 2175, len: 16, h: 0.5, kind: 'box' },
     { lx: 15, z: 2270, len: 18, h: 1, kind: 'rail' },
   ],
+  boosts: [{ lx: -6, z: 420 }, { lx: 4, z: 1550 }, { lx: 0, z: 2330 }],
+  movers: [
+    // Snowballs breaking loose above the gully, and a groomer working the village run.
+    { kind: 'boulder', lx0: 46, z0: 1700, lx1: -46, z1: 1745, period: 7 },
+    { kind: 'boulder', lx0: -46, z0: 2050, lx1: 40, z1: 2090, period: 8.5, phase: 0.5 },
+    { kind: 'snowcat', lx0: -20, lx1: 16, z0: 2280, period: 18 },
+  ],
   trees: { density: 1.3, glade: 0.12, islands: [[-6, 1450, 3], [8, 1620, 3], [-8, 2290, 3]], startZ: 560 },
   rocks: [[-20, 120, 2.2], [22, 300, 2.6], [-24, 440, 2], [24, 560, 2.4], [-24, 1400, 2], [23, 1680, 2.2]],
   props: [
@@ -117,6 +124,18 @@ export const SUMMIT: CourseDef = {
         { ...rival(RIVALS.juno, 0.95), risk: 1 },
         { ...rival(RIVALS.mika, 0.97), risk: 0.2 },
         { ...rival(RIVALS.bram, 0.99), risk: 0.8 },
+      ],
+    },
+    {
+      id: 'summit-power', kind: 'power', name: 'Summit Showdown',
+      blurb: 'Five rivals, a mountain of ? boxes and no rules. Snowball the leader, slick the chasers, rocket home.',
+      stars: [3, 2, 1],
+      rivals: [
+        { ...rival(RIVALS.pip, 0.9), risk: 0.3 },
+        { ...rival(RIVALS.juno, 0.93), risk: 1 },
+        { ...rival(RIVALS.mika, 0.94), risk: 0 },
+        { ...rival(RIVALS.bram, 0.96), risk: 0.8 },
+        { ...rival(RIVALS.sasha, 0.97), risk: 0.5 },
       ],
     },
     {

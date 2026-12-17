@@ -2,6 +2,7 @@ import { clamp, fmtInt, fmtTime } from '../core/math';
 import { Combo } from '../game/combo';
 import type { FeedbackStyle, Run } from '../game/run';
 import { FLOW_TIME } from '../sim/skier';
+import { ITEM_KINDS, ITEMS } from '../game/power';
 import { esc, hex, KIND_ICON, KIND_LABEL } from './format';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -76,6 +77,11 @@ export class Hud {
   private ripples = $('ripples');
   private coarse = matchMedia?.('(pointer: coarse)').matches ?? false;
   private standT = 0;
+  private itemBtn = $('itemBtn');
+  private itemIco = new Text($('itemIco'));
+  private itemN = new Text($('itemN'));
+  private itemCls = '';
+  private clock = 0;
 
   show(on: boolean): void {
     show(this.root, on);
@@ -118,6 +124,9 @@ export class Hud {
     });
     show(this.split, false);
     this.lastMult = 0;
+    show(this.itemBtn, !!run.power);
+    this.root.classList.toggle('power', !!run.power);
+    this.itemCls = '';
   }
 
   private el(tag: string, cls: string, parent: HTMLElement): HTMLElement {
@@ -126,6 +135,15 @@ export class Hud {
 
   update(run: Run, dt: number, x: HudExtras): void {
     const p = run.player, ev = run.event, kind = run.kind, L = run.course.length;
+    this.clock += dt;
+    // Power-up slot: a roulette while it rolls, then the item, pulsing until you fire it.
+    if (run.power) {
+      const P = run.power.pockets[0];
+      const cls = P.roll > 0 ? 'rolling' : P.item ? 'ready' : 'empty';
+      if (cls !== this.itemCls) { this.itemCls = cls; this.itemBtn.className = cls; }
+      this.itemIco.set(P.roll > 0 ? ITEMS[ITEM_KINDS[Math.floor(this.clock * 14) % ITEM_KINDS.length]].icon : P.item ? ITEMS[P.item].icon : '?');
+      this.itemN.set(P.item && P.roll <= 0 && P.uses > 1 ? `×${P.uses}` : '');
+    }
     // Show the hold zones while the clock counts down (touch "hold" scheme only).
     show(this.holdHint, this.coarse && document.body.dataset.touch === 'hold' && run.state === 'countdown');
     // Timer and next target.
@@ -153,7 +171,7 @@ export class Hud {
     let ico = '', val = '';
     switch (kind) {
       case 'slalom': ico = '🚩'; val = `${run.gates.filter(g => g.passed).length} / ${run.gates.length}`; break;
-      case 'rivals': { const pl = run.place(); ico = '🏁'; val = `${pl}${pl === 1 ? 'st' : pl === 2 ? 'nd' : pl === 3 ? 'rd' : 'th'} / ${run.racers.length}`; break; }
+      case 'rivals': case 'power': { const pl = run.place(); ico = kind === 'power' ? '⚡' : '🏁'; val = `${pl}${pl === 1 ? 'st' : pl === 2 ? 'nd' : pl === 3 ? 'rd' : 'th'} / ${run.racers.length}`; break; }
       case 'trick': case 'freeride': ico = '✦'; val = fmtInt(run.score); break;
       case 'collect': ico = '🪙'; val = `${run.tokens.filter(t => t.got).length} / ${run.tokens.length}`; break;
       case 'avalanche': ico = '⚠'; val = `${Math.max(0, Math.round(p.z - run.avalancheZ))} m`; break;

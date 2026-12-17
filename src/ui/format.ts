@@ -3,11 +3,11 @@ import type { EventDef, EventKind } from '../world/types';
 
 export const KIND_LABEL: Record<EventKind | 'freeride', string> = {
   tutorial: 'Lesson', race: 'Time trial', rivals: 'Race', slalom: 'Slalom', trick: 'Slopestyle',
-  collect: 'Token hunt', avalanche: 'Avalanche!', freeride: 'Free ride',
+  collect: 'Token hunt', avalanche: 'Avalanche!', power: 'Power race', freeride: 'Free ride',
 };
 
 export const KIND_ICON: Record<EventKind | 'freeride', string> = {
-  tutorial: '🎓', race: '⏱️', rivals: '🏁', slalom: '🚩', trick: '🤸', collect: '🪙', avalanche: '🌨️', freeride: '❄️',
+  tutorial: '🎓', race: '⏱️', rivals: '🏁', slalom: '🚩', trick: '🤸', collect: '🪙', avalanche: '🌨️', power: '⚡', freeride: '❄️',
 };
 
 export const KIND_GOAL: Record<EventKind, string> = {
@@ -18,6 +18,7 @@ export const KIND_GOAL: Record<EventKind, string> = {
   trick: 'Score points with tricks, grinds and gaps. Chain them into combos for multipliers.',
   collect: 'Grab the gold tokens scattered down the run.',
   avalanche: 'The mountain is coming down behind you. Keep moving and do not look back.',
+  power: 'Anything goes. Ski through <b>?</b> boxes for power-ups, then swipe a thumb up (or tap the item, or press <kbd>E</kbd>) to fire: rockets, homing snowballs, ice slicks, shields and avalanche bombs. Finish first.',
 };
 
 const ord = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
@@ -26,7 +27,7 @@ const ord = (n: number) => `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'r
 export function fmtMetric(ev: EventDef, v: number, tokens?: number): string {
   switch (ev.kind) {
     case 'race': case 'slalom': return fmtTime(v);
-    case 'rivals': return ord(Math.round(v));
+    case 'rivals': case 'power': return ord(Math.round(v));
     case 'trick': return fmtInt(v);
     case 'collect': return v <= 1 ? `${Math.round(v * 100)}%` : `${v}${tokens ? ` / ${tokens}` : ''}`;
     case 'avalanche': return v < 0 ? 'Caught' : v === 0 ? 'Escape' : `${Math.round(v)} m`;
@@ -38,7 +39,7 @@ export function fmtMetric(ev: EventDef, v: number, tokens?: number): string {
 export function fmtTarget(ev: EventDef, v: number): string {
   switch (ev.kind) {
     case 'race': case 'slalom': return `under ${fmtTime(v)}`;
-    case 'rivals': return v === 1 ? 'win' : `top ${v}`;
+    case 'rivals': case 'power': return v === 1 ? 'win' : `top ${v}`;
     case 'trick': return `${fmtInt(v)} pts`;
     case 'collect': return v >= 1 ? 'all tokens' : `${Math.round(v * 100)}% tokens`;
     case 'avalanche': return v === 0 ? 'escape' : `${v} m ahead`;

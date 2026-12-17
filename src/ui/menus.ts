@@ -3,7 +3,8 @@ import { HATS, JACKETS, SKIS } from '../game/gear';
 import { isUnlocked, type Reward } from '../game/progress';
 import type { RunResult } from '../game/run';
 import { totalStars, type SaveData, type Settings } from '../game/save';
-import { COURSES, MAX_STARS } from '../world/courses';
+import { isCustomId, levels } from '../game/levels';
+import { ALL_EVENTS, MAX_STARS } from '../world/courses';
 import type { CourseDef, EventDef } from '../world/types';
 import { esc, fmtMetric, fmtTarget, hex, KIND_GOAL, KIND_ICON, KIND_LABEL, starHtml } from './format';
 
@@ -22,9 +23,13 @@ export interface MenuHost {
   dress(): void;
   click(): void;
   resetProgress(): void;
+  /** Open the level editor on a level id, a new level ('new') or the import box ('import'). */
+  editLevel(which: string): void;
+  /** Esc / back while the level editor is up. */
+  editorBack(): void;
 }
 
-export type Screen = 'title' | 'map' | 'results' | 'none';
+export type Screen = 'title' | 'map' | 'results' | 'editor' | 'none';
 
 /** Title, map, results and the modal panels (intro, pause, settings, gear, controls). */
 export class Menus {
@@ -33,6 +38,7 @@ export class Menus {
   private title = $('title');
   private map = $('map');
   private results = $('results');
+  private editor = $('editor');
   private panel = $<HTMLDialogElement>('panel');
   private pTitle = $('panelTitle');
   private pBody = $('panelBody');
@@ -54,6 +60,7 @@ export class Menus {
     $('tGear').onclick = () => { host.click(); this.openGear(); };
     $('tSettings').onclick = () => { host.click(); this.openSettings(null); };
     $('tControls').onclick = () => { host.click(); this.openControls(null); };
+    $('tAdmin').onclick = () => { host.click(); this.openAdmin(); };
     this.map.querySelector<HTMLElement>('[data-back]')!.onclick = () => { host.click(); this.showTitle(); };
     $('resMap').onclick = () => { host.click(); host.quit(); };
     $('resRetry').onclick = () => { host.click(); host.restart(); };
@@ -67,7 +74,10 @@ export class Menus {
     this.title.classList.toggle('hidden', s !== 'title');
     this.map.classList.toggle('hidden', s !== 'map');
     this.results.classList.toggle('hidden', s !== 'results');
+    this.editor.classList.toggle('hidden', s !== 'editor');
   }
+
+  showEditor(): void { this.closePanel(); this.setScreen('editor'); }
 
   hide(): void { this.closePanel(); this.setScreen('none'); }
 
@@ -92,7 +102,7 @@ export class Menus {
     const body = $('mapBody');
     body.innerHTML = '';
     let focusEl: HTMLElement | null = null;
-    COURSES.forEach((c, ci) => {
+    levels.list().forEach((c, ci) => {
       const open = isUnlocked(s, c), th = c.theme;
       const got = c.events.reduce((n, e) => n + (s.stars[e.id] ?? 0), 0);
       const card = document.createElement('section');
@@ -100,6 +110,7 @@ export class Menus {
       card.style.animationDelay = `${ci * 0.05}s`;
       card.innerHTML = `<div class="hero" style="background:linear-gradient(170deg, ${hex(th.skyTop)}, ${hex(th.skyMid)} 55%, ${hex(th.skyHorizon)})">
           <span class="cstars">${got} / ${c.events.length * 3} ★</span><span class="grade" style="background:${hex(c.marker)}"></span>
+          ${isCustomId(c.id) ? '<span class="ctag">CUSTOM</span>' : levels.isEdited(c.id) ? '<span class="ctag">EDITED</span>' : ''}
           <h3>${esc(c.name)}</h3><p>${esc(c.tagline)}</p></div>`;
       if (!open) {
         card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${c.unlock} ★</b>Earn ${c.unlock - have} more star${c.unlock - have === 1 ? '' : 's'} to unlock.</div>`);
@@ -161,11 +172,13 @@ export class Menus {
     if (this.panel.open) { const b = this.onBack; if (b) b(); else this.closePanel(); return true; }
     if (this.screen === 'map') { this.showTitle(); return true; }
     if (this.screen === 'results') { this.host.quit(); return true; }
+    if (this.screen === 'editor') { this.host.editorBack(); return true; }
     return false;
   }
 
   /** Enter / A button when nothing is focused: press the primary button. */
   confirm(): void {
+    if (this.screen === 'editor' && !this.panel.open) return;
     const scope = this.panel.open ? this.panel : this.screen === 'results' ? this.results : this.screen === 'title' ? this.title : this.map;
     const active = document.activeElement as HTMLElement | null;
     if (active && active !== document.body && scope.contains(active) && active.tagName === 'BUTTON') { active.click(); return; }
@@ -174,6 +187,7 @@ export class Menus {
 
   /** D-pad / arrow-key focus movement through the visible buttons. */
   nav(dir: 1 | -1): void {
+    if (this.screen === 'editor' && !this.panel.open) return;
     const scope = this.panel.open ? this.panel : this.screen === 'results' ? this.results : this.screen === 'title' ? this.title : this.map;
     const items = [...scope.querySelectorAll<HTMLElement>('button:not([disabled]), input')].filter(e => e.offsetParent !== null);
     if (!items.length) return;
@@ -250,6 +264,56 @@ export class Menus {
     };
   }
 
+  // ---------- Admin ----------
+  openAdmin(): void {
+    const s = this.host.save, A = s.admin;
+    const tog = (k: 'unlockAll' | 'god' | 'autopilot', label: string, desc: string) =>
+      `<div class="row"><label>${label}<small class="muted" style="display:block;font:600 11px var(--body)">${desc}</small></label><span class="seg" data-k="${k}"><button data-v="1" class="${A[k] ? 'on' : ''}">On</button><button data-v="0" class="${A[k] ? '' : 'on'}">Off</button></span></div>`;
+    const sl = (k: 'speed' | 'rivalPace' | 'itemRate', label: string, min: number, max: number, step: number) =>
+      `<div class="row"><label>${label}</label><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${A[k]}" /><output>${A[k].toFixed(2)}×</output></div>`;
+    const lv = levels.list().map(c => `<div class="lvl"><span class="nm">${esc(c.name)}${isCustomId(c.id) ? '<span class="tag custom">CUSTOM</span>' : levels.isEdited(c.id) ? '<span class="tag">EDITED</span>' : ''}
+      <small>${c.events.length} event${c.events.length === 1 ? '' : 's'} · ${fmtInt(c.length)} m${isCustomId(c.id) ? '' : ` · unlocks at ${c.unlock}★`}</small></span><button class="btn small" data-edit="${c.id}">Edit</button></div>`).join('');
+    const body = `<div class="adm">
+      <h4>Cheats</h4>
+      ${tog('unlockAll', 'Unlock all', 'Every mountain and event')}${tog('god', 'God mode', 'You never wipe out')}${tog('autopilot', 'Autopilot', 'A bot skis for you')}
+      ${sl('speed', 'Your speed', 0.6, 1.8, 0.05)}${sl('rivalPace', 'Rival pace', 0.5, 1.5, 0.05)}${sl('itemRate', 'Item boxes', 0.25, 3, 0.25)}
+      <div class="btns"><button class="btn small" data-a="coins">+1,000 🪙</button><button class="btn small" data-a="stars">Award every ★</button><button class="btn small danger" data-a="reset">Reset progress</button></div>
+      <h4>Level editor</h4>
+      <p class="muted">Edit any mountain or build your own: kickers, rails, boost pads, snowcats, rolling snowballs, berms, whoops, forks, coins and zones. Save, ride it, share it as JSON.</p>
+      ${lv}
+      <div class="btns"><button class="btn small primary" data-a="new">+ New level</button><button class="btn small" data-a="import">Import JSON</button></div>
+      <p class="muted" id="admMsg"></p></div>`;
+    this.openPanel('admin', 'Admin', body, [{ label: 'Done', primary: true, fn: () => { this.closePanel(); if (this.screen === 'title') this.showTitle(); } }], () => this.closePanel(), 'wide');
+    const P = this.pBody, msg = (t: string) => { $('admMsg').textContent = t; };
+    P.querySelectorAll<HTMLElement>('.seg[data-k]').forEach(sg => {
+      const k = sg.dataset.k as 'unlockAll' | 'god' | 'autopilot';
+      sg.querySelectorAll<HTMLElement>('button').forEach(b => {
+        b.onclick = () => {
+          A[k] = b.dataset.v === '1';
+          sg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+          this.host.click(); this.host.persist();
+        };
+      });
+    });
+    P.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(inp => {
+      const k = inp.dataset.k as 'speed' | 'rivalPace' | 'itemRate';
+      inp.oninput = () => { A[k] = Number(inp.value); inp.nextElementSibling!.textContent = `${A[k].toFixed(2)}×`; };
+      inp.onchange = () => this.host.persist();
+    });
+    P.querySelectorAll<HTMLElement>('[data-edit]').forEach(b => { b.onclick = () => { this.host.click(); this.host.editLevel(b.dataset.edit!); }; });
+    const act: Record<string, (b: HTMLElement) => void> = {
+      coins: () => { s.coins += 1000; this.host.persist(); msg(`🪙 ${fmtInt(s.coins)} coins`); },
+      stars: () => { for (const { event } of ALL_EVENTS) s.stars[event.id] = 3; this.host.persist(); msg(`★ ${totalStars(s)} / ${MAX_STARS}: everything unlocked`); },
+      reset: b => {
+        if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to confirm'; return; }
+        this.host.resetProgress(); b.textContent = 'Progress reset'; b.setAttribute('disabled', '');
+      },
+      new: () => this.host.editLevel('new'),
+      import: () => this.host.editLevel('import'),
+    };
+    P.querySelectorAll<HTMLElement>('[data-a]').forEach(b => { b.onclick = () => { this.host.click(); act[b.dataset.a!](b); }; });
+  }
+
   openControls(back: (() => void) | null): void {
     const body = `<table class="keys">
       <tr><td><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></td><td>Carve. In the air: spin</td></tr>
@@ -257,10 +321,11 @@ export class Menus {
       <tr><td><kbd>S</kbd> / <kbd>↓</kbd></td><td>Brake; with steer, power-slide. In the air: back flip</td></tr>
       <tr><td><kbd>Space</kbd></td><td>Hold to crouch, release to pop. Hold through a kicker lip for a perfect pop</td></tr>
       <tr><td><kbd>Shift</kbd> / <kbd>J</kbd></td><td>Grab (direction picks the grab)</td></tr>
+      <tr><td><kbd>E</kbd> / <kbd>F</kbd></td><td>Fire your power-up (power races)</td></tr>
       <tr><td><kbd>Q</kbd></td><td>Back to the last safe spot</td></tr>
       <tr><td><kbd>R</kbd> · <kbd>Esc</kbd> · <kbd>C</kbd></td><td>Restart · pause · camera</td></tr>
-      <tr><td>🎮 Gamepad</td><td>Stick steers, <b>A</b> jump, <b>X</b>/<b>RB</b> grab, <b>RT</b> tuck, <b>LT</b> brake, <b>LB</b> reset, <b>Y</b> restart</td></tr>
-      <tr><td>📱 Touch</td><td><b>Hold</b> the left or right side to <b>carve</b>; the edge bites harder the longer you hold. Hold <b>both</b> to <b>tuck</b> and load a jump, then <b>lift both together</b> to <b>pop</b> (let go at a kicker's lip for a perfect pop). Lift one finger first and you just carve away, no jump. Drag down to brake. In the air: hold a side to <b>spin</b>, both to <b>backflip</b>, nothing to grab. Each extra rotation multiplies the trick, but let go in time to land! Prefer buttons? Switch <b>Touch</b> in Settings.</td></tr></table>
+      <tr><td>🎮 Gamepad</td><td>Stick steers, <b>A</b> jump, <b>B</b> power-up, <b>X</b>/<b>RB</b> grab, <b>RT</b> tuck, <b>LT</b> brake, <b>LB</b> reset, <b>Y</b> restart</td></tr>
+      <tr><td>📱 Touch</td><td><b>Hold</b> the left or right side to <b>carve</b> that way: the longer you hold, the further across the hill you carve. <b>Let go</b> and the skis run <b>straight</b> down the fall line in a tuck. Hold <b>both</b> for a beat to load a jump, then <b>lift either thumb</b> to <b>pop</b> (at a kicker's lip for a perfect pop); a quick side switch never jumps. Drag a thumb down to brake, swipe one <b>up</b> to fire your power-up. In the air: press a side to <b>spin</b>, both to <b>backflip</b>, nothing to grab. Each extra rotation multiplies the trick, but let go in time to land! Prefer buttons? Switch <b>Touch</b> in Settings.</td></tr></table>
       <ul class="tips">
         <li>Land with your skis pointing downhill. Let go of steering before touchdown for a <b>perfect</b> landing.</li>
         <li>Tricks, gaps, close calls and carves chain into a <b>combo</b>. Keep it going before the bar runs out.</li>
@@ -350,6 +415,7 @@ export class Menus {
       r.bestCombo ? `<div class="r"><span>Best combo</span><span>${fmtInt(r.bestCombo)}</span></div>` : '',
       r.gaps.length ? `<div class="r"><span>Gaps</span><span>${r.gaps.length}</span></div>` : '',
       r.penguins ? `<div class="r"><span>Penguins befriended</span><span>${r.penguins} 🐧</span></div>` : '',
+      r.items ? `<div class="r"><span>Power-ups fired · hits landed · taken</span><span>${r.items.fired} · ${r.items.landed} · ${r.items.taken}</span></div>` : '',
     ].join('');
     const rewards = reward.lines.map((l, i) => `<div class="r${l.kind ? ' ' + l.kind : ''}" style="animation-delay:${0.4 + i * 0.07}s"><span>${esc(l.label)}</span><span>${l.value}</span></div>`).join('');
     $('resRows').innerHTML = goals + stats + rewards;

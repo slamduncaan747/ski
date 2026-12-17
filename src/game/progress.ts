@@ -1,4 +1,4 @@
-import { COURSES } from '../world/courses';
+import { isCustomId, levels } from './levels';
 import type { CourseDef, EventDef } from '../world/types';
 import type { RunResult } from './run';
 import { encodeGhost, totalStars, type SaveData } from './save';
@@ -15,7 +15,7 @@ export interface Reward {
 
 export const COIN = { finish: 10, fail: 3, perStar: 25, perFlake: 2, secret: 50, perGap: 20, scoreDiv: 250, scoreCap: 120 } as const;
 
-export const isUnlocked = (save: SaveData, c: CourseDef): boolean => totalStars(save) >= c.unlock;
+export const isUnlocked = (save: SaveData, c: CourseDef): boolean => !!save.admin?.unlockAll || isCustomId(c.id) || totalStars(save) >= c.unlock;
 
 export function better(a: number, b: number | undefined, higher: boolean): boolean {
   if (b === undefined) return true;
@@ -77,7 +77,7 @@ export function applyResult(save: SaveData, course: CourseDef, event: EventDef |
 
   save.coins += coins;
   const after = totalStars(save);
-  const unlockedCourses = COURSES.filter(c => c.unlock > before && c.unlock <= after);
+  const unlockedCourses = levels.list().filter(c => !isCustomId(c.id) && c.unlock > before && c.unlock <= after);
   for (const c of unlockedCourses) lines.push({ label: `${c.name} unlocked!`, value: '🔓', kind: 'unlock' });
   lines.push({ label: 'Coins', value: `+${coins}`, kind: 'tot' });
   return { coins, newStars, personalBest, lines, unlockedCourses, unlockedHat };
@@ -85,11 +85,12 @@ export function applyResult(save: SaveData, course: CourseDef, event: EventDef |
 
 /** The next event to offer after `eventId`: the next one on the same course, else the first of the next unlocked course. */
 export function nextEvent(save: SaveData, eventId: string): { course: CourseDef; event: EventDef } | null {
-  for (let ci = 0; ci < COURSES.length; ci++) {
-    const c = COURSES[ci], i = c.events.findIndex(e => e.id === eventId);
+  const all = levels.list();
+  for (let ci = 0; ci < all.length; ci++) {
+    const c = all[ci], i = c.events.findIndex(e => e.id === eventId);
     if (i < 0) continue;
     if (i + 1 < c.events.length) return { course: c, event: c.events[i + 1] };
-    const n = COURSES[ci + 1];
+    const n = all[ci + 1];
     return n && isUnlocked(save, n) ? { course: n, event: n.events[0] } : null;
   }
   return null;

@@ -36,6 +36,8 @@ export const PINECREST: CourseDef = {
     { lx: -12, z: 840, h: 2.5 },
   ],
   rails: [{ lx: 8, z: 720, len: 16, h: 0.9, kind: 'log' }],
+  boosts: [{ lx: 0, z: 300 }, { lx: 4, z: 760 }],
+  movers: [{ kind: 'snowcat', lx0: 18, lx1: -18, z0: 1100, period: 17 }],
   trees: { density: 1.35, glade: 0.32, islands: [[-6, 300, 4], [12, 470, 4], [-10, 760, 5], [6, 1000, 3], [-4, 1120, 3]], startZ: 20 },
   rocks: [[-24, 120, 2], [23, 390, 2.2], [-25, 930, 2], [24, 1180, 1.8]],
   props: [

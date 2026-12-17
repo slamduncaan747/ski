@@ -168,6 +168,14 @@ export class AudioEngine {
   cheer(): void { for (let i = 0; i < 6; i++) this.noise(0.6, 1400 + Math.random() * 800, 900, 0.05, 0.6, i * 0.08); }
   fail(): void { [392, 330, 262].forEach((n, i) => this.tone(n, n * 0.98, 0.3, 'triangle', 0.12, i * 0.15)); }
   ui(): void { this.tone(700, 900, 0.06, 'sine', 0.06); }
+  boost(): void { this.tone(330, 990, 0.28, 'sawtooth', 0.07); this.noise(0.4, 800, 3200, 0.1, 0.8); }
+  item(): void { [659, 880, 1175].forEach((n, i) => this.tone(n, n, 0.09, 'square', 0.05, i * 0.05)); }
+  fire(): void { this.tone(520, 180, 0.22, 'triangle', 0.12); this.noise(0.25, 2400, 600, 0.12, 0.9); }
+  rocket(): void { this.noise(1.2, 300, 1800, 0.22, 0.5); this.tone(110, 330, 0.6, 'sawtooth', 0.06); }
+  boom(): void { this.tone(90, 35, 0.8, 'sawtooth', 0.2); this.noise(1.4, 900, 90, 0.35, 0.5); }
+  shield(): void { this.tone(880, 1760, 0.3, 'sine', 0.1); this.tone(1320, 2640, 0.3, 'sine', 0.06, 0.06); }
+  hit(): void { this.noise(0.3, 1600, 300, 0.22, 0.8); this.tone(400, 120, 0.2, 'square', 0.07); }
+  hurdle(): void { [523, 784, 1046, 1568].forEach((n, i) => this.tone(n, n, 0.18, 'triangle', 0.09, i * 0.05)); }
 
   private note(f: number, t: number, dur: number, type: OscillatorType, vol: number): void {
     const c = this.ctx!, o = c.createOscillator(), g = c.createGain();

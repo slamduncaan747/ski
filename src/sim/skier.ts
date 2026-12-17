@@ -28,7 +28,9 @@ export type SimEvent =
   | { t: 'surface'; s: Surface }
   | { t: 'bonk'; v: number }
   | { t: 'gap'; gap: GapDef }
-  | { t: 'flow' };
+  | { t: 'flow' }
+  /** Rode over a boost pad. */
+  | { t: 'boost' };
 
 export const G_AIR = 24;
 const G_SLOPE = 15.5;
@@ -41,6 +43,12 @@ export const RAZOR = 0.45;
  * nothing outside `ideal +- spread`. Good turns in a row build a streak that pumps harder. Holding one edge
  * past `chatter` seconds scrubs speed instead.
  */
+/**
+ * Steering picks a carve angle across the run, not a turn rate: full lock carves `carve` radians off the
+ * fall line (`slide` in a power-slide), and letting go springs the skis back to straight. `spring` is how
+ * hard the skis chase that angle (1/s); the skier's turn rate still caps how fast they get there.
+ */
+export const STEER = { carve: 1.05, slide: 1.45, spring: 7 } as const;
 export const CARVE = { ideal: 0.7, spread: 0.55, min: 0.28, pump: 0.9, base: 0.45, streak: 0.08, cap: 30, chatter: 1.5 } as const;
 /** Surface grip, rolling friction and turning: piste is the reference. */
 const SURF = {
@@ -81,6 +89,13 @@ export class Skier {
   flow = 0; flowT = 0;
   /** Rival handicap: scales top speed and drag. */
   speedScale = 1;
+  /** Seconds of rocket thrust left (power-ups and boost pads): pushes past the usual top speed. */
+  rocketT = 0;
+  /** Seconds of shield left: blocks one power-up hit and bounces you off trees instead of wiping out. */
+  shieldT = 0;
+  /** Admin god mode: never wipe out. */
+  god = false;
+  private padT = -9;
   surface: Surface = 'piste';
   events: SimEvent[] = [];
   /** Freeze controls (finished / countdown). */
@@ -105,14 +120,14 @@ export class Skier {
       airborne: false, grinding: null, gvy: null, tumble: 0, invuln: 0, airSpin: 0, airPitch: 0, spinV: 0,
       crouch: 0, steer: 0, lean: 0, revert: 0, tuck: 0, grabType: null, grabs: [], popQueued: false, takeoff: null,
       lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, airV0: 0, bal: 0,
-      rhythm: 0, lastCarveT: -9, sink: 0, landIn: -1, rotT: -9, edgeSide: 0, carveT: 0,
+      rhythm: 0, lastCarveT: -9, sink: 0, landIn: -1, rotT: -9, edgeSide: 0, carveT: 0, rocketT: 0, shieldT: 0,
     });
     this.prevJump = false; this.prevUp = false;
     this.nearSet.clear(); this.events.length = 0;
     this.safe = { x, z, heading, t: this.t };
   }
 
-  get maxSpeed(): number { return 46 * this.stats.speed * this.speedScale * (this.flowT > 0 ? 1.1 : 1); }
+  get maxSpeed(): number { return 46 * this.stats.speed * this.speedScale * (this.flowT > 0 ? 1.1 : 1) * (this.rocketT > 0 ? 1.22 : 1); }
 
   /** Add to (or scale) horizontal speed, never past the cap. */
   boost(dv: number): void {
@@ -129,7 +144,7 @@ export class Skier {
   }
 
   bail(reason: string, over = false): void {
-    if (this.tumble > 0) return;
+    if (this.tumble > 0 || this.god) return;
     this.tumble = 1.05; this.invuln = 1.7;
     this.vx *= 0.3; this.vz *= 0.3;
     this.grinding = null; this.grabType = null; this.crouch = 0.8;
@@ -137,8 +152,22 @@ export class Skier {
     this.events.push({ t: 'bail', reason, over });
   }
 
+  /** Struck by a power-up: the shield soaks it up, otherwise you go down. Returns true if it landed. */
+  hit(reason: string): boolean {
+    if (this.tumble > 0 || this.invuln > 0) return false;
+    if (this.shieldT > 0) { this.shieldT = 0; this.invuln = 0.6; return false; }
+    if (this.god) return false;
+    // A spin-out, not a full wipeout: shorter tumble, keep half your speed.
+    this.bail(reason);
+    this.tumble = 0.75; this.vx *= 1.7; this.vz *= 1.7;
+    this.rocketT = 0;
+    return true;
+  }
+
   tick(dt: number, inp: SkierInput): void {
     this.t += dt;
+    if (this.rocketT > 0) this.rocketT = Math.max(0, this.rocketT - dt);
+    if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt);
     if (this.tumble > 0) this.tumble = Math.max(0, this.tumble - dt);
     if (this.invuln > 0) this.invuln -= dt;
     if (this.flowT > 0) { this.flowT -= dt; if (this.flowT <= 0) { this.flowT = 0; this.flow = 0; } }
@@ -290,7 +319,10 @@ export class Skier {
     let va = speed > 0.3 ? Math.atan2(this.vx, this.vz) : this.heading;
     // Turning: quick at low speed, still strong at speed; tuck trades turn for glide; slides pivot hard.
     const turnRate = (this.slide ? 4.4 : lerp(3.4, 1.8, clamp(speed / 34, 0, 1))) * st.turn * (this.tuck > 0.5 ? 0.66 : 1) * S.turn;
-    this.heading = wrapAngle(this.heading + this.steer * turnRate * dt);
+    // The skis chase the carve angle the input asks for, measured from straight down the run.
+    const aim = T.fallYaw(this.z) + this.steer * (this.slide ? STEER.slide : STEER.carve);
+    const turn = clamp(wrapAngle(aim - this.heading) * STEER.spring, -turnRate, turnRate);
+    this.heading = wrapAngle(this.heading + turn * dt);
     // Velocity follows the skis (carving). Hard turns at speed overpower the edge and skid; ice barely holds.
     const load = (Math.abs(this.steer) * speed) / 28;
     const grip = (this.slide ? 2.2 : S.grip) * clamp(1.25 - 0.35 * load * load, 0.4, 1), diff = wrapAngle(this.heading - va);
@@ -301,6 +333,10 @@ export class Skier {
     const drag = ((this.tuck > 0.5 ? 0.0034 : 0.0052) / (sp * sp)) * (flowing ? 0.78 : 1) * S.drag;
     speed -= (drag * speed * speed + S.mu + (this.brake && !this.slide ? 7.5 : 0)) * dt;
     if (control && inp.up && speed < 7) speed += 6 * dt; // skate on the flats
+    if (this.rocketT > 0 && this.tumble <= 0) speed += 16 * dt;
+    // Boost pads: a shove and a short burn.
+    const pad = W.boostAt(this.x, this.z);
+    if (pad && this.t - this.padT > 0.8 && this.tumble <= 0) { this.padT = this.t; this.rocketT = Math.max(this.rocketT, 0.9); speed += 4; this.events.push({ t: 'boost' }); }
     if (control && upTap && speed < 9) speed += 2.4;
     // Carve rhythm: linking clean edge changes at a steady beat pumps speed and builds a streak.
     const side = Math.sign(this.steer), C = CARVE;
@@ -322,7 +358,9 @@ export class Skier {
     }
     speed = clamp(speed, 0, this.maxSpeed);
     this.vx = Math.sin(va) * speed; this.vz = Math.cos(va) * speed;
-    this.lean += (clamp(this.steer * turnRate * speed / 22, -1, 1) * (this.slide ? 0.6 : 1) - this.lean) * damp(12, dt);
+    // Lean into the turn while the skis are swinging, and hold some angulation while an edge is held.
+    const leanT = clamp((turn / Math.max(turnRate, 0.1)) * 0.75 + this.steer * 0.45, -1, 1) * clamp(speed / 12, 0, 1);
+    this.lean += (leanT * (this.slide ? 0.6 : 1) - this.lean) * damp(12, dt);
     this.sprayK = clamp(Math.abs(diff) * 3 + Math.abs(this.lean) * 0.6 + (this.brake ? 0.8 : 0) + (this.carveT > C.chatter ? 0.4 : 0), 0, 1.5);
     this.x += this.vx * dt; this.z += this.vz * dt;
     // Keep inside the valley.
@@ -368,7 +406,8 @@ export class Skier {
       if (d >= min) continue;
       const nx = dx / (d || 1), nz = dz / (d || 1), approach = -(this.vx * nx + this.vz * nz);
       this.x = o.x + nx * min; this.z = o.z + nz * min;
-      if (approach > 8.5) { this.bail(o.kind === 'tree' ? 'Tree!' : 'Bonk!'); break; }
+      if (approach > 8.5 && this.shieldT <= 0) { this.bail(o.kind === 'tree' ? 'Tree!' : 'Bonk!'); break; }
+      if (approach > 8.5) { this.vx += approach * 1.6 * nx; this.vz += approach * 1.6 * nz; this.vx *= 0.7; this.vz *= 0.7; this.events.push({ t: 'bonk', v: approach }); break; }
       if (approach > 0) { this.vx += approach * nx; this.vz += approach * nz; this.vx *= 0.92; this.vz *= 0.92; this.events.push({ t: 'bonk', v: approach }); }
       break;
     }

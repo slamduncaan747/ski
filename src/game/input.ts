@@ -4,7 +4,7 @@ import { HoldControls, type HoldMark } from './hold';
 
 export type TouchScheme = 'hold' | 'buttons';
 
-export type Action = 'pause' | 'restart' | 'reset' | 'confirm' | 'back' | 'cam' | 'debug' | 'prev' | 'next';
+export type Action = 'pause' | 'restart' | 'reset' | 'confirm' | 'back' | 'cam' | 'debug' | 'prev' | 'next' | 'item';
 
 /**
  * Keyboard, gamepad and touch merged into one SkierInput, plus edge-triggered menu actions.
@@ -36,10 +36,13 @@ export class Input {
     addEventListener('keydown', e => {
       this.onAny?.();
       this.lastDevice = 'keys';
+      // Typing in a field (level editor, import box) is not playing.
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t instanceof HTMLInputElement && t.type !== 'range'))) return;
       if (['Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && !(e.target instanceof HTMLInputElement)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code);
-      const map: Record<string, Action> = { Escape: 'pause', KeyP: 'pause', KeyR: 'restart', KeyQ: 'reset', Enter: 'confirm', KeyC: 'cam', Backquote: 'debug', Backspace: 'back', ArrowUp: 'prev', ArrowDown: 'next', Space: 'confirm' };
+      const map: Record<string, Action> = { Escape: 'pause', KeyP: 'pause', KeyR: 'restart', KeyQ: 'reset', Enter: 'confirm', KeyC: 'cam', Backquote: 'debug', Backspace: 'back', ArrowUp: 'prev', ArrowDown: 'next', Space: 'confirm', KeyE: 'item', KeyF: 'item' };
       const a = map[e.code];
       if (a) this.actions.push(a);
     });
@@ -96,6 +99,7 @@ export class Input {
       const H = this.hold.sample(performance.now() / 1000, this.airborne);
       if (H.steer) steer = H.steer;
       up ||= H.up; down ||= H.down; jump ||= H.jump; grab ||= H.grab; drop = H.drop;
+      if (H.item) this.actions.push('item');
       for (const m of this.hold.marks) this.onMark?.(m);
       this.hold.marks.length = 0;
     }
@@ -116,11 +120,11 @@ export class Input {
       if (ay < -0.5 || btn(12) || btn(7)) up = true;
       if (ay > 0.5 || btn(13) || btn(6)) down = true;
       if (btn(0)) jump = true;
-      if (btn(2) || btn(1) || btn(5)) grab = true;
+      if (btn(2) || btn(5)) grab = true;
       const edges: [number, Action][] = [[9, 'pause'], [3, 'restart'], [4, 'reset'], [8, 'cam'], [12, 'prev'], [14, 'prev'], [13, 'next'], [15, 'next']];
       for (const [i, a] of edges) { if (btn(i) && !this.padPrev[i]) this.actions.push(a); }
       if (btn(0) && !this.padPrev[0]) this.actions.push('confirm');
-      if (btn(1) && !this.padPrev[1]) this.actions.push('back');
+      if (btn(1) && !this.padPrev[1]) this.actions.push('back', 'item');
       this.padPrev = gp.buttons.map(b => b.pressed);
       break;
     }

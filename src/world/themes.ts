@@ -24,6 +24,16 @@ export const THEMES = {
     peaks: [0x5d6572, 0x434a56, 0xf3f6fb],
     music: { root: 98, scale: MINOR_PENTA, bpm: 128 },
   },
+  bluebird: {
+    label: 'Bluebird',
+    skyTop: 0x1d5fd0, skyMid: 0x6fb4f2, skyHorizon: 0xd8f0ff, sunColor: 0xfff3d6,
+    sunDir: [0.42, 0.62, 0.55], fog: 0xcfe3f5, fogNear: 200, fogFar: 2000,
+    hemiSky: 0xcfe0f6, hemiGround: 0x7a86a0, hemiIntensity: 1.25, sunIntensity: 2.5,
+    snowLit: 0xffffff, snowShade: 0xa9bfe6, snowWarm: 0xfff6e6,
+    rock: [0x6f7686, 0x4c5262], pine: [0x23503a, 0x143222], snowfall: 0.05, glow: 0,
+    peaks: [0x55607a, 0x3d4659, 0xf6f9ff],
+    music: { root: 103.83, scale: MINOR_PENTA, bpm: 150 },
+  },
   sunset: {
     label: 'Golden hour',
     skyTop: 0x5562b5, skyMid: 0xee9f7c, skyHorizon: 0xffd59c, sunColor: 0xffd9a8,

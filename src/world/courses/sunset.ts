@@ -38,6 +38,7 @@ export const SUNSET: CourseDef = {
     { lx: 0, z: 578, len: 18, h: 0.9, kind: 'log' },
     { lx: 14, z: 960, len: 16, h: 0.55, kind: 'box' },
   ],
+  boosts: [{ lx: 6, z: 620 }],
   trees: { density: 0.8, islands: [], startZ: 60 },
   rocks: [[-32, 380, 2], [33, 720, 2]],
   props: [

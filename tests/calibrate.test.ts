@@ -10,6 +10,21 @@ import { simulate } from './helpers';
 
 describe('calibration', () => {
   for (const { course, event } of ALL_EVENTS) {
+    if (event.kind === 'power') {
+      // Power races are chaotic by design (one snowball can cost you three places), so judge them over a spread of seeds.
+      it(`${event.id} is winnable on average but not a walkover`, () => {
+        const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+        const strong = seeds.map(seed => simulate(course, event, { skill: 1, seed, risk: 1 }).result);
+        const weak = seeds.map(seed => simulate(course, event, { skill: 0.6, seed, tricks: false, casual: true }).result);
+        const places = (rs: typeof strong) => rs.map(r => r.place ?? 0).join(' ');
+        const avg = (rs: typeof strong) => rs.reduce((n, r) => n + r.stars, 0) / rs.length;
+        console.log(`${event.id.padEnd(18)} stars ${event.stars.map(t => fmtMetric(event, t)).join(' / ').padEnd(28)} strong places ${places(strong)} (${avg(strong).toFixed(1)}★ avg)   weak ${places(weak)} (${avg(weak).toFixed(1)}★ avg)`);
+        expect(avg(strong)).toBeGreaterThanOrEqual(1);
+        expect(avg(weak)).toBeLessThan(avg(strong));
+        expect(weak.filter(r => r.stars === 3).length).toBeLessThanOrEqual(2);
+      }, 60000);
+      continue;
+    }
     it(`${event.id} is beatable but not trivial`, () => {
       const strong = simulate(course, event, { skill: 1, seed: 3, risk: 1 }).result;
       const weak = simulate(course, event, { skill: 0.6, seed: 4, tricks: false, casual: true }).result;

@@ -4,17 +4,20 @@ import { kickerFlight } from '../sim/flight';
 import { makeRng } from '../core/math';
 import { NO_INPUT, Skier, type SimEvent, type SkiStats, type SkierInput } from '../sim/skier';
 import type { CourseDef, EventDef, EventKind, RivalDef, ZoneDef } from '../world/types';
-import type { Gate, Kicker, Pickup, World } from '../world/world';
+import type { Gate, Kicker, MoverPose, Pickup, World } from '../world/world';
 import { Combo } from './combo';
 import { referenceRun, refSpeedAt, refTimeAt, refZ } from './reference';
 import { GHOST_FIELDS, GHOST_HZ } from './save';
+import { ITEMS, Power } from './power';
 import { Coach } from './tutorial';
 
 export type FeedbackStyle = 'good' | 'great' | 'bad' | 'info' | 'gap' | 'combo';
 export type SfxName =
   | 'pop' | 'grab' | 'land' | 'thud' | 'crash' | 'bonk' | 'gate' | 'miss' | 'cash' | 'flake' | 'token'
-  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'ice' | 'powder' | 'coin' | 'chest' | 'zone' | 'slide';
-export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn' | 'coin' | 'chest' | 'multi';
+  | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'ice' | 'powder' | 'coin' | 'chest' | 'zone' | 'slide'
+  | 'boost' | 'item' | 'fire' | 'rocket' | 'boom' | 'shield' | 'hit' | 'hurdle';
+export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn' | 'coin' | 'chest' | 'multi'
+  | 'boom' | 'hit' | 'block' | 'box' | 'poof' | 'boost';
 export type RunEvent =
   | { k: 'callout'; text: string; style: FeedbackStyle; big?: boolean }
   | { k: 'banner'; title: string; sub?: string }
@@ -72,6 +75,8 @@ export interface RunResult {
   coins: number;
   beatYeti: boolean;
   ghost: number[] | null;
+  /** Power races: your power-ups fired, hits landed and hits taken. */
+  items: { fired: number; landed: number; taken: number } | null;
 }
 
 export interface RunOpts {
@@ -79,9 +84,26 @@ export interface RunOpts {
   ghost?: Float32Array | null;
   flakesTaken?: Set<string>;
   secretFound?: boolean;
-  /** Seeds per-run variety (which forks hide a chest). */
+  /** Seeds per-run variety (which forks hide a chest, item rolls). */
   seed?: number;
+  /** Admin tuning. */
+  tune?: RunTune;
 }
+
+/** Admin knobs that bend the rules of a run. */
+export interface RunTune {
+  /** The player never wipes out. */
+  god?: boolean;
+  /** Rival top-speed multiplier. */
+  rivalPace?: number;
+  /** ? box refill-rate multiplier. */
+  itemRate?: number;
+  /** Let the AI fire the player's power-ups (autopilot, calibration). */
+  autoItems?: boolean;
+}
+
+/** Something a bot should steer around this instant: a moving hazard or an ice slick. */
+export interface DynObstacle { x: number; z: number; vx: number; vz: number; r: number }
 
 const COUNTDOWN = 3.4;
 const pose = (s: Skier) => ({ x: s.x, y: s.y, z: s.z, heading: s.heading, airSpin: s.airSpin, airPitch: s.airPitch, lean: s.lean });
@@ -130,6 +152,11 @@ export class Run {
   whiteout = 0;
   /** The avalanche section in progress, if any. */
   slide: Slide | null = null;
+  /** Power races: item boxes, held power-ups and everything in flight. */
+  readonly power: Power | null;
+  private moverNear = new Map<number, number>();
+  private mpose: MoverPose = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, on: true, roll: 0 };
+  private dyn: DynObstacle[] = [];
   private forkSeen = new Set<number>();
   result: RunResult | null = null;
   ghostData: Float32Array | null;
@@ -163,7 +190,7 @@ export class Run {
     this.secretVisible = this.kind === 'freeride' && !opts.secretFound;
     // Forks: steady coins down the groomed lane, a prize hidden in the chute.
     const rnd = makeRng((opts.seed ?? 0) * 977 + 13), T0 = world.terrain;
-    this.coins = this.kind === 'tutorial' ? [] : world.forkCoins(this.course.id);
+    this.coins = this.kind === 'tutorial' ? [] : [...world.forkCoins(this.course.id), ...world.resolvePickups(this.course.coins ?? [], this.course.id + ':trail', flight)];
     T0.forks.forEach((f, i) => {
       const kind = f.prize ?? (rnd() < 0.34 ? 'chest' : 'gate'), z = (f.z0 + f.z1) / 2 + 12, x = T0.cx(z) + (T0.forkAt(z)?.chute ?? 0);
       this.prizes.push({ kind, x, y: world.heightAt(x, z), z, w: (f.chuteW ?? 5) + 1, got: false });
@@ -171,15 +198,16 @@ export class Run {
     });
     this.coach = this.kind === 'tutorial' ? new Coach() : null;
 
-    const T = world.terrain;
+    const T = world.terrain, tune = opts.tune ?? {};
     const player = new Skier(world, opts.stats);
+    player.god = !!tune.god;
     this.racers.push({ id: 0, name: 'You', skier: player, bot: null, def: null, finish: null, prev: pose(player) });
     const rivals = event?.rivals ?? [];
     const lanes = [-4.5, 4.5, -9, 9, -13.5];
     rivals.forEach((def, i) => {
       const sk = new Skier(world, { speed: 1, turn: 1, pop: 1, spin: 1 });
-      sk.speedScale = def.pace;
-      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5, risk: def.risk ?? (i % 2 ? 0.7 : 0.2) });
+      sk.speedScale = def.pace * (tune.rivalPace ?? 1);
+      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5, risk: def.risk ?? (i % 2 ? 0.7 : 0.2), dyn: () => this.dynamic(), seek: () => this.power?.wants(i + 1) ?? [] });
       const lx = lanes[i], z = -2.5;
       sk.reset(T.cx(z) + lx, z, T.fallYaw(z));
       this.racers.push({ id: i + 1, name: def.name, skier: sk, bot, def, finish: null, prev: pose(sk) });
@@ -192,6 +220,9 @@ export class Run {
     for (const p of this.course.props) if (p.kind === 'penguins') for (let i = 0; i < p.n; i++) {
       this.penguins.push({ id: i, cx: T.cx(p.z) + p.lx, cz: p.z, r: p.r * (0.45 + (i / p.n) * 0.55), a: i * 2.1, sp: 0.25 + i * 0.06, flop: 0, fa: 0, x: 0, z: 0, met: false });
     }
+    this.power = this.kind === 'power' && event ? new Power(world, event, this.racers.length, opts.seed ?? 0) : null;
+    if (this.power) { this.power.autoPlayer = !!tune.autoItems; this.power.boxRate = tune.itemRate ?? 1; }
+    this.rivalPace = tune.rivalPace ?? 1;
     if (this.kind === 'avalanche') { this.ref = referenceRun(world); this.avalancheZ = -event!.avalanche!.head; }
     else if (this.course.zones?.some(z => z.avalanche)) this.ref = referenceRun(world);
   }
@@ -204,6 +235,32 @@ export class Run {
   get avalancheLive(): boolean { return this.kind === 'avalanche' || (!!this.slide && !this.slide.done); }
   get done(): boolean { return this.state === 'finished' || this.state === 'failed'; }
   get raceTime(): number { return this.time + this.penalties; }
+  private rivalPace = 1;
+  /** Placed racers count: races with rivals rank you. */
+  get ranked(): boolean { return this.kind === 'rivals' || this.kind === 'power'; }
+
+  /** Moving hazards and slicks right now, for bots to steer around. */
+  dynamic(): DynObstacle[] {
+    const W = this.world, out = this.dyn;
+    out.length = 0;
+    for (const m of W.movers) {
+      const p = W.moverAt(m, this.age, this.mpose);
+      if (p.on) out.push({ x: p.x, z: p.z, vx: p.vx, vz: p.vz, r: m.r });
+    }
+    if (this.power) for (const h of this.power.hazards()) out.push({ x: h.x, z: h.z, vx: 0, vz: 0, r: h.r });
+    return out;
+  }
+
+  /** Race order as racer ids, leader first. */
+  order(): number[] { return this.standings().map(r => r.id); }
+
+  /** The player fires their power-up (swipe up, the item button, E). */
+  useItem(): boolean {
+    if (!this.power || this.state !== 'running') return false;
+    const ok = this.power.fire(0, this.racers, this.order());
+    if (ok) this.powerNotes();
+    return ok;
+  }
 
   private emit(e: RunEvent): void { this.events.push(e); }
   private say(text: string, style: FeedbackStyle, big = false): void { this.emit({ k: 'callout', text, style, big }); }
@@ -264,12 +321,14 @@ export class Run {
     this.handlePlayerEvents();
     for (const r of this.racers.slice(1)) r.skier.events.length = 0;
     this.collideRacers();
+    if (this.world.movers.length) this.moverTick();
+    if (this.power && this.state === 'running') { this.power.tick(dt, this.racers, this.order()); this.powerNotes(); }
 
     if (this.state === 'running') {
       // Rubber band rivals a touch so races stay close.
       for (const r of this.racers) if (r.def) {
         const gap = this.player.z - r.skier.z;
-        r.skier.speedScale = r.def.pace * clamp(1 + gap * 0.0005, 0.985, 1.05);
+        r.skier.speedScale = r.def.pace * this.rivalPace * clamp(1 + gap * 0.0005, 0.985, 1.05);
         if (r.finish === null && r.skier.z >= L) {
           r.finish = this.time;
           if (this.racers[0].finish === null) this.say(`${r.name} finished`, 'info');
@@ -382,7 +441,100 @@ export class Run {
         this.say('FLOW!', 'great', true); this.sfx('flow');
         this.emit({ k: 'fx', type: 'flow', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
+      case 'boost':
+        this.say('BOOST!', 'good'); this.sfx('boost'); p.addFlow(0.04); C.extend(1);
+        this.emit({ k: 'fx', type: 'boost', x: p.x, y: p.y, z: p.z, who: 0 });
+        break;
     }
+  }
+
+  /** Snowcats and rolling boulders: get flattened, slip past for a close call, or jump clean over. */
+  private moverTick(): void {
+    const W = this.world, t = this.age;
+    for (const m of W.movers) {
+      const q = W.moverAt(m, t, this.mpose);
+      if (!q.on) continue;
+      this.racers.forEach((r, i) => {
+        const s = r.skier, dx = s.x - q.x, dz = s.z - q.z, d = Math.hypot(dx, dz), min = m.r + 0.5;
+        if (d > min + 4) return;
+        const above = s.y - W.heightAt(q.x, q.z);
+        if (above > (m.kind === 'boulder' ? 4 : 3.2)) {
+          // Cleared it in the air.
+          if (i === 0 && d < min + 1 && (this.moverNear.get(m.id) ?? -9) < t - 2) {
+            this.moverNear.set(m.id, t);
+            this.combo.add('Hurdle', 450, 1); s.addFlow(0.15);
+            this.say(m.kind === 'boulder' ? 'HURDLED THE SNOWBALL!' : 'HURDLED THE SNOWCAT!', 'gap', true); this.sfx('hurdle');
+          }
+          return;
+        }
+        if (s.tumble > 0 || s.invuln > 0) return;
+        if (d < min) {
+          const nx = dx / (d || 1), nz = dz / (d || 1), rel = (s.vx - q.vx) * nx + (s.vz - q.vz) * nz;
+          s.x = q.x + nx * min; s.z = q.z + nz * min;
+          if (m.kind === 'boulder' || rel < -7) {
+            s.bail(m.kind === 'boulder' ? 'Flattened!' : 'Snowcat!');
+            if (i === 0) this.emit({ k: 'shake', a: 0.9 });
+          } else if (rel < 0) {
+            s.vx -= rel * nx * 1.4; s.vz -= rel * nz * 1.4;
+            if (i === 0) this.sfx('bonk');
+          }
+        } else if (i === 0 && d - min < 1.3 && s.speed > 10 && (this.moverNear.get(m.id) ?? -9) < t - 2.5) {
+          this.moverNear.set(m.id, t);
+          s.boost(1.5);
+          this.onSim({ t: 'nearMiss', gap: d - min, razor: d - min < 0.6, kind: 'rock' }, s, this.combo);
+        }
+      });
+    }
+  }
+
+  /** Turn what the power-ups did this tick into callouts, sounds and particles. */
+  private powerNotes(): void {
+    const P = this.power!, p = this.player, R = this.racers, near = (z: number) => Math.abs(z - p.z) < 70;
+    const who = (i: number) => R[i]?.name ?? '?';
+    for (const n of P.notes) switch (n.k) {
+      case 'box':
+        if (n.who === 0) { this.sfx('item'); this.emit({ k: 'fx', type: 'box', x: n.x, y: n.y, z: n.z, who: 0 }); }
+        else if (near(n.z)) this.emit({ k: 'fx', type: 'box', x: n.x, y: n.y, z: n.z, who: n.who });
+        break;
+      case 'got':
+        if (n.who === 0) this.say(`${ITEMS[n.item].icon} ${ITEMS[n.item].name.toUpperCase()}`, 'info');
+        break;
+      case 'use': {
+        const rocket = n.item === 'rocket' || n.item === 'rockets';
+        if (n.who === 0) {
+          this.sfx(rocket ? 'rocket' : n.item === 'shield' ? 'shield' : 'fire');
+          if (rocket) this.emit({ k: 'fx', type: 'boost', x: n.x, y: n.y, z: n.z, who: 0 });
+          if (n.item === 'bomb') this.say(n.target >= 0 ? `BOMB AWAY → ${who(n.target)}` : 'BOMB AWAY!', 'great');
+        } else {
+          if (near(n.z)) this.sfx(rocket ? 'rocket' : 'fire');
+          if (n.target === 0 && n.item === 'bomb') this.say(`${who(n.who)} dropped a bomb on you!`, 'bad', true);
+          else if (n.target === 0 && n.item === 'snowball') this.say(`Snowball from ${who(n.who)}!`, 'bad');
+        }
+        break;
+      }
+      case 'hit':
+        this.emit({ k: 'fx', type: 'hit', x: n.x, y: n.y, z: n.z, who: n.who });
+        if (n.who === 0) this.say(n.by === 0 ? 'Own goal!' : `${who(n.by)} got you`, 'bad');
+        else if (n.by === 0) {
+          this.combo.add('Snipe', 300, 1); p.addFlow(0.1);
+          this.say(`GOT ${who(n.who).toUpperCase()}!`, 'great', true); this.sfx('hit');
+        } else if (near(n.z)) this.sfx('hit');
+        break;
+      case 'block':
+        this.emit({ k: 'fx', type: 'block', x: n.x, y: n.y, z: n.z, who: n.who });
+        if (n.who === 0) this.say('SHIELD BLOCKED IT!', 'good');
+        else if (n.by === 0) this.say(`${who(n.who)} blocked it`, 'info');
+        if (n.who === 0 || near(n.z)) this.sfx('shield');
+        break;
+      case 'boom':
+        this.emit({ k: 'fx', type: 'boom', x: n.x, y: n.y, z: n.z, who: n.who });
+        if (near(n.z)) { this.sfx('boom'); this.emit({ k: 'shake', a: Math.max(0.2, 0.9 - Math.abs(n.z - p.z) / 60) }); }
+        break;
+      case 'poof':
+        if (near(n.z)) this.emit({ k: 'fx', type: 'poof', x: n.x, y: n.y, z: n.z, who: -1 });
+        break;
+    }
+    P.notes.length = 0;
   }
 
   private collideRacers(): void {
@@ -577,7 +729,7 @@ export class Run {
         headline = fmtTime(metric);
         detail = this.kind === 'slalom' ? `${this.gates.filter(g => g.passed).length}/${this.gates.length} gates` + (this.penalties ? ` · +${this.penalties}s penalties` : ' · clean!') : `Gold ${fmtTime(th[2])}`;
         break;
-      case 'rivals':
+      case 'rivals': case 'power':
         place = this.place(); metric = place;
         stars = th.filter(t => place! <= t).length;
         headline = ['1ST PLACE!', '2ND PLACE', '3RD PLACE'][place - 1] ?? `${place}TH PLACE`;
@@ -627,6 +779,7 @@ export class Run {
       gaps: this.gapsHit, flakes: this.flakesGot, secret: this.secretGot, penguins: this.penguins.filter(p => p.met).length, coins: this.coinsGot,
       beatYeti: !failed && !!yeti && (yeti.finish === null || yeti.finish > this.time),
       ghost: this.event?.ghost && !failed ? this.ghostRec : null,
+      items: this.power ? { fired: this.power.fired[0], landed: this.power.landed[0], taken: this.power.taken[0] } : null,
     };
   }
 }

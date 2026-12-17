@@ -20,10 +20,10 @@ describe('course data', () => {
   it('star thresholds get harder in the right direction', () => {
     for (const { event: e } of ALL_EVENTS) {
       const [a, b, c] = e.stars;
-      const lowerIsBetter = e.kind === 'race' || e.kind === 'slalom' || e.kind === 'rivals';
+      const lowerIsBetter = e.kind === 'race' || e.kind === 'slalom' || e.kind === 'rivals' || e.kind === 'power';
       if (lowerIsBetter) { expect(a, e.id).toBeGreaterThan(b); expect(b, e.id).toBeGreaterThan(c); }
       else { expect(a, e.id).toBeLessThan(b); expect(b, e.id).toBeLessThan(c); }
-      if (e.kind === 'rivals') expect(e.rivals?.length, e.id).toBeGreaterThanOrEqual(2);
+      if (e.kind === 'rivals' || e.kind === 'power') expect(e.rivals?.length, e.id).toBeGreaterThanOrEqual(2);
       if (e.kind === 'collect') expect(e.pickups?.length, e.id).toBeGreaterThan(0);
       if (e.kind === 'slalom') expect(e.slalom, e.id).toBeTruthy();
       if (e.kind === 'avalanche') expect(e.avalanche, e.id).toBeTruthy();

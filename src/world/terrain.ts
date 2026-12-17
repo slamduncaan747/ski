@@ -185,6 +185,13 @@ export class Terrain {
           }
           break;
         }
+        case 'berm': {
+          // Banked turn: the snow curls up the outside edge so you can rail the corner at full speed.
+          const fade = smooth((z - f.z0) / 25) * (1 - smooth((z - f.z1) / 25));
+          const w = f.w ?? 10, e = f.side * lx - (d.pisteW - w);
+          if (fade > 0 && e > 0) { const q = Math.min(1, e / (w + 6)); h += fade * f.h * q * q; }
+          break;
+        }
         case 'mound': {
           const dx = (lx - f.lx) / f.r, dz = (z - f.z) / (f.rz ?? f.r), q = dx * dx + dz * dz;
           if (q < 9) h += f.h * Math.exp(-q);

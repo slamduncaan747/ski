@@ -12,6 +12,24 @@ export interface Settings {
   touch: 'hold' | 'buttons';
 }
 
+/** Admin console: cheats and tuning, applied to every run. */
+export interface AdminSettings {
+  /** Every course and event playable regardless of stars. */
+  unlockAll: boolean;
+  /** You never wipe out. */
+  god: boolean;
+  /** Your top speed multiplier. */
+  speed: number;
+  /** Rival top-speed multiplier. */
+  rivalPace: number;
+  /** Power-race ? box refill-rate multiplier. */
+  itemRate: number;
+  /** A bot skis for you (watch a level you are building). */
+  autopilot: boolean;
+}
+
+export const defaultAdmin = (): AdminSettings => ({ unlockAll: false, god: false, speed: 1, rivalPace: 1, itemRate: 1, autopilot: false });
+
 export interface SaveData {
   v: 2;
   coins: number;
@@ -33,6 +51,7 @@ export interface SaveData {
   lastCourse: string;
   /** Course-layout revision the bests and ghosts were set on; older ones are cleared on load. */
   content: number;
+  admin: AdminSettings;
 }
 
 export const SAVE_KEY = 'alpine-apex-v2';
@@ -50,6 +69,7 @@ export function defaultSave(): SaveData {
     seenIntro: false,
     lastCourse: 'bunny',
     content: CONTENT,
+    admin: defaultAdmin(),
   };
 }
 
@@ -66,7 +86,7 @@ export function loadSave(store: Store | null): SaveData {
       const s: SaveData = {
         ...base, ...d,
         gear: { ...base.gear, ...d.gear }, owned: { ...base.owned, ...d.owned },
-        settings: { ...base.settings, ...d.settings }, stats: { ...base.stats, ...d.stats },
+        settings: { ...base.settings, ...d.settings }, stats: { ...base.stats, ...d.stats }, admin: { ...base.admin, ...d.admin },
       };
       // The old tap-to-skate scheme became hold-to-carve.
       if (s.settings.touch !== 'buttons') s.settings.touch = 'hold';
@@ -89,7 +109,8 @@ export function writeSave(store: Store | null, s: SaveData): void {
   try { store?.setItem(SAVE_KEY, JSON.stringify(s)); } catch { /* storage full or blocked */ }
 }
 
-export const totalStars = (s: SaveData): number => Object.values(s.stars).reduce((a, b) => a + b, 0);
+/** Career stars. Custom levels (ids starting `x-`) keep their own stars but never count here. */
+export const totalStars = (s: SaveData): number => Object.entries(s.stars).reduce((a, [id, n]) => (id.startsWith('x-') ? a : a + n), 0);
 
 // ---------- Ghost encoding: 20 Hz samples of 8 floats, base64 Float32 ----------
 export const GHOST_HZ = 20;

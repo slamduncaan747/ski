@@ -1,6 +1,6 @@
 import { clamp, makeRng, wrapAngle } from '../core/math';
 import type { Gate, Pickup, World } from '../world/world';
-import { G_AIR, type Skier, type SkierInput } from './skier';
+import { G_AIR, STEER, type Skier, type SkierInput } from './skier';
 
 export interface BotOpts {
   /** 0..1: line precision and how often it tucks. */
@@ -14,6 +14,10 @@ export interface BotOpts {
   pickups?: Pickup[];
   /** 0..1: at forks, 0.5 and up takes the narrow chute instead of the groomed lane. */
   risk?: number;
+  /** Moving hazards and slicks to steer around (positions now, with velocities to predict them). */
+  dyn?: () => { x: number; z: number; vx: number; vz: number; r: number }[];
+  /** Things worth skiing through when convenient (power race ? boxes). */
+  seek?: () => { x: number; z: number }[];
 }
 
 /**
@@ -54,7 +58,8 @@ export class Bot {
     if (this.rnd() < dt * 0.6) this.wobble = (this.rnd() - 0.5) * (1 - this.opts.skill) * 6;
     const tx = this.planX + this.wobble;
     const want = Math.atan2(tx - s.x, L), e = wrapAngle(want - s.heading);
-    I.steer = clamp(e * 3.6, -1, 1);
+    // Steering asks for a carve angle off the fall line; lead it a little while the skis are still swinging.
+    I.steer = clamp((wrapAngle(want - W.terrain.fallYaw(s.z)) + e * 0.35) / STEER.carve, -1, 1);
     I.up = Math.abs(e) < 0.28 && this.rnd() < 0.55 + this.opts.skill * 0.45;
     if (v < 4 && Math.abs(e) < 0.6) I.up = true;
 
@@ -103,6 +108,15 @@ export class Bot {
         }
       }
     }
+    if (this.opts.seek && !gate && !chasing) {
+      let q: { x: number; z: number } | null = null;
+      for (const b of this.opts.seek()) {
+        const dz = b.z - s.z;
+        if (dz < 6 || dz > 55 || Math.abs(b.x - s.x) > dz * 0.45 + 1) continue;
+        if (!q || Math.abs(b.x - s.x) + (b.z - q.z) * 0.2 < Math.abs(q.x - s.x)) q = b;
+      }
+      if (q) { chasing = true; desired = s.x + (q.x - s.x) * Math.min(1, L / Math.max(q.z - s.z, 2)); }
+    }
     if (this.opts.tricks && !gate && !chasing) {
       if (this.feature && s.z > this.feature.z0 + 1) this.feature = null;
       this.feature ??= this.pickFeature(s);
@@ -121,7 +135,7 @@ export class Bot {
       if (!chasing || Math.abs(desired - T.cx(zA) - lane) > (chute ? fork.chuteW : fork.groomW)) desired = T.cx(zA) + lane;
     }
     let best = desired, bestCost = Infinity;
-    const span = fork ? 8 : 16;
+    const span = fork ? 8 : 16, dyn = this.opts.dyn?.() ?? [], v = Math.max(s.speed, 5);
     for (let off = -span; off <= span; off += 2) {
       const cand = desired + off;
       // Hysteresis: sticking with the current line stops it dithering left-right-left in front of a tree.
@@ -135,6 +149,10 @@ export class Bot {
           if (d < 2.2) cost += (2.2 - d) * 3 * (1.4 - t);
         }
         if (!this.opts.tricks) for (const k of W.kickers) if (Math.abs(pz - k.z) < k.len && Math.abs(px - k.x) < k.hw + 1) cost += 0.75;
+        for (const o of dyn) {
+          const tau = (L * t) / v, d = Math.hypot(o.x + o.vx * tau - px, o.z + o.vz * tau - pz) - o.r;
+          if (d < 3) cost += (3 - d) * 4 * (1.4 - t);
+        }
       }
       if (cost < bestCost) { bestCost = cost; best = cand; }
     }

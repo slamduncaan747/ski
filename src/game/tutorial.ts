@@ -29,7 +29,7 @@ export class Coach {
       text: {
         keys: 'Steer with <kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd>. Link turns in a <b>steady rhythm</b> to pump speed!',
         pad: 'Steer with the <b>left stick</b>. Link turns in a <b>steady rhythm</b> to pump speed!',
-        hold: '<b>Hold</b> the left or right side of the screen to <b>carve</b> that way. Switch sides in a <b>steady rhythm</b> to pump speed!',
+        hold: '<b>Hold</b> the left or right side of the screen to <b>carve</b> that way; hold longer to carve deeper. Let go and you run <b>straight</b>. Switch sides in a <b>steady rhythm</b> to pump speed!',
         buttons: '<b>Drag</b> anywhere to steer. Link turns in a <b>steady rhythm</b> to pump speed!',
       },
       until: c => c.carves >= 3 || c.z > 130,
@@ -38,7 +38,7 @@ export class Coach {
       text: {
         keys: 'Hold <kbd>W</kbd> to <b>tuck</b> for speed. Tap it to skate on the flats.',
         pad: 'Hold <b>RT</b> to <b>tuck</b> for speed.',
-        hold: 'Hold <b>both sides</b> to <b>tuck</b> for speed.',
+        hold: '<b>Let go</b> of the screen to <b>tuck</b>: straight down the fall line, full speed.',
         buttons: 'Hold <b>TUCK</b> for speed.',
       },
       until: c => c.tuckT > 1.2 || c.z > 195,
@@ -47,7 +47,7 @@ export class Coach {
       text: {
         keys: 'Kicker ahead! <b>Hold <kbd>SPACE</kbd></b> up the ramp for a <b>perfect pop</b>.',
         pad: 'Kicker ahead! <b>Hold A</b> up the ramp for a <b>perfect pop</b>.',
-        hold: 'Kicker ahead! Hold <b>both sides</b> up the ramp and <b>let go together</b> at the lip for a <b>perfect pop</b>.',
+        hold: 'Kicker ahead! Hold <b>both sides</b> up the ramp, then <b>lift a thumb</b> at the lip for a <b>perfect pop</b>.',
         buttons: 'Kicker ahead! <b>Hold JUMP</b> up the ramp for a <b>perfect pop</b>.',
       },
       until: c => c.rampTakeoffs > 0 || c.z > 250,
@@ -81,7 +81,7 @@ export class Coach {
     {
       text: {
         ...all('Rhythm turns, <b>close calls</b> past trees and clean landings fill <b>FLOW</b>. When it is full you fly!'),
-        hold: 'Lift <b>one finger first</b> to stop tucking without a jump. Close calls and rhythm turns fill <b>FLOW</b>!',
+        hold: 'Hold both a beat to load a jump; a quick side switch never jumps. Close calls and rhythm turns fill <b>FLOW</b>!',
       },
       until: c => c.z > 660, after: 2,
     },
@@ -89,7 +89,7 @@ export class Coach {
       text: {
         keys: 'Big kicker! Hold <kbd>SPACE</kbd>, then <kbd>D</kbd> in the air. Every extra <b>360</b> multiplies your combo, but land straight or you wipe out!',
         pad: 'Big kicker! Hold <b>A</b>, then push the stick in the air. Every extra <b>360</b> multiplies your combo, but land straight!',
-        hold: 'Big kicker! Both sides up the ramp, let go at the lip, then hold a side to spin. Every extra <b>360</b> multiplies your combo, but <b>let go in time</b>!',
+        hold: 'Big kicker! Both sides up the ramp, lift at the lip, then press a side to spin. Every extra <b>360</b> multiplies your combo, but <b>let go in time</b>!',
         buttons: 'Big kicker! Hold <b>JUMP</b>, then drag in the air. Every extra <b>360</b> multiplies your combo, but land straight!',
       },
       until: c => c.z > 760,

@@ -444,3 +444,103 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- Power races ---------- */
+#itemBtn {
+  position: absolute; left: 50%; top: calc(12px + var(--safe-t)); transform: translateX(-50%);
+  width: 78px; height: 78px; border-radius: 22px; padding: 0; cursor: pointer; pointer-events: auto;
+  background: var(--cream); border: 4px solid var(--ink); box-shadow: var(--shadow);
+  display: grid; place-items: center; font: 400 40px/1 var(--display); color: var(--ink); touch-action: none;
+}
+#itemBtn #itemIco { line-height: 1; }
+#itemBtn #itemN { position: absolute; right: -8px; top: -8px; min-width: 26px; padding: 2px 6px; border-radius: 12px; background: var(--coral); color: #fff; font: 400 15px/1.2 var(--display); border: 2px solid var(--ink); }
+#itemBtn #itemN:empty { display: none; }
+#itemBtn small { position: absolute; bottom: -22px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 400 12px/1 var(--display); color: #fff; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; letter-spacing: .06em; opacity: 0; transition: opacity .2s; }
+#itemBtn.empty { background: rgba(255, 248, 234, .45); border-style: dashed; }
+#itemBtn.empty #itemIco { opacity: .35; font-size: 34px; }
+#itemBtn.rolling { animation: itemRoll .12s steps(1) infinite; }
+#itemBtn.ready { background: linear-gradient(160deg, #fff6c9, var(--sun)); animation: itemReady 1s ease-in-out infinite; }
+#itemBtn.ready small { opacity: 1; }
+#itemBtn:active { transform: translateX(-50%) scale(.92); }
+@keyframes itemRoll { 50% { background: #e3f7ff; } }
+@keyframes itemReady { 50% { box-shadow: 0 5px 0 var(--ink), 0 0 0 7px rgba(255, 194, 61, .45); } }
+body[data-touch="buttons"] #itemBtn small { display: none; }
+@media (pointer: fine) { #itemBtn small { display: none; } }
+#hud.power #combo { top: calc(122px + var(--safe-t)); }
+#hud.power #callout { top: calc(24% + 40px); }
+
+/* ---------- Admin ---------- */
+.adm h4, #edPBody h4 { margin: 16px 0 6px; font: 400 20px var(--display); letter-spacing: .02em; }
+.adm h4:first-child { margin-top: 0; }
+.adm .row output, .edRow output { flex: 0 0 52px; text-align: right; font: 400 16px var(--display); }
+.adm .btns, .edAdd { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.lvl { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 2px dashed #e4dccb; }
+.lvl:last-child { border-bottom: 0; }
+.lvl .nm { flex: 1; font: 400 18px/1.1 var(--display); }
+.lvl .nm small { display: block; font: 600 12px var(--body); opacity: .6; letter-spacing: 0; }
+.tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 8px; background: var(--sun); font: 700 10px/1.5 var(--body); letter-spacing: .06em; vertical-align: middle; }
+.tag.custom { background: var(--violet); color: #fff; }
+.muted { opacity: .65; font-size: 14px; }
+.btn.danger { background: #ffe1dc; }
+.course .hero .ctag { position: absolute; top: 46px; left: 14px; padding: 1px 8px; border-radius: 8px; background: var(--violet); font: 700 11px/1.5 var(--body); letter-spacing: .06em; }
+
+/* ---------- Level editor ---------- */
+#editor { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); z-index: 35; }
+.edHead {
+  display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-t)) calc(10px + var(--safe-r)) 8px calc(10px + var(--safe-l));
+  background: var(--ink); color: var(--cream);
+}
+.edHead .btn.small { padding: 6px 11px; min-width: 40px; color: var(--ink); }
+.edHead .btn.small.primary { color: #fff; }
+.edHead .btn[disabled] { opacity: .35; }
+#edName { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: var(--cream); font: 400 22px/1.1 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#edName small { font-size: 16px; opacity: .7; }
+#edStage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#edCanvas { display: block; touch-action: none; cursor: crosshair; }
+#edZoom { position: absolute; left: 10px; bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+#edZoom button { width: 40px; height: 40px; border-radius: 12px; border: 2px solid var(--ink); background: var(--cream); box-shadow: 0 3px 0 var(--ink); font: 400 22px var(--display); }
+#edHint { position: absolute; left: 60px; right: 44px; bottom: 12px; padding: 6px 10px; border-radius: 10px; background: rgba(27, 36, 64, .78); color: #fff; font: 600 12px/1.3 var(--body); pointer-events: none; text-align: center; }
+#edToast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 14px; border-radius: 12px; background: var(--ink); color: var(--cream); font: 400 17px var(--display); opacity: 0; pointer-events: none; }
+#edToast.show { animation: toast 1.8s ease both; }
+@keyframes toast { 0% { opacity: 0; transform: translate(-50%, -8px); } 12%, 75% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+#edTools {
+  display: flex; gap: 6px; overflow-x: auto; padding: 8px calc(8px + var(--safe-r)) calc(8px + var(--safe-b)) calc(8px + var(--safe-l));
+  background: var(--ink); touch-action: pan-x; scrollbar-width: none;
+}
+#edTools button {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 58px; padding: 6px 6px 5px; border-radius: 12px;
+  border: 2px solid rgba(255, 248, 234, .25); background: rgba(255, 248, 234, .08); color: var(--cream); font: 600 11px var(--body);
+}
+#edTools button span { font-size: 20px; line-height: 1.1; }
+#edTools button.on { background: var(--sun); color: var(--ink); border-color: var(--ink); }
+#edSheet {
+  max-height: 42vh; overflow-y: auto; padding: 10px 14px 6px; background: var(--paper); border-top: 3px solid var(--ink);
+  box-shadow: 0 -6px 18px rgba(27, 36, 64, .18); touch-action: pan-y;
+}
+.edSheetHead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.edSheetHead b { font: 400 20px var(--display); }
+.edSheetHead span { flex: 1; font: 600 12px var(--body); opacity: .6; }
+.x { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 10px; border: 2px solid var(--ink); background: var(--cream); font: 700 15px var(--body); }
+.edSheetFoot { display: flex; gap: 8px; align-items: center; padding: 8px 0 4px; }
+.edSheetFoot small { font: 600 12px var(--body); opacity: .65; }
+.edRow { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.edRow label { flex: 0 0 92px; font: 400 16px var(--display); }
+.edRow input[type=range] { flex: 1; min-width: 0; accent-color: var(--coral); height: 30px; }
+.edRow input[type=text], .edRow select, .edEv input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 10px; border: 2px solid var(--ink); background: #fff; font: 600 15px var(--body); }
+#edPanel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: rgba(27, 36, 64, .5); padding: 12px; }
+#edPanel.hidden { display: none; }
+.edCard { width: min(540px, 100%); max-height: 100%; display: flex; flex-direction: column; border-radius: 20px; border: 3px solid var(--ink); background: var(--paper); box-shadow: 0 8px 0 var(--ink); overflow: hidden; }
+.edCard h3 { margin: 0; padding: 12px 16px 10px; background: var(--ink); color: var(--cream); font: 400 26px/1 var(--display); }
+#edPBody { padding: 12px 16px; overflow-y: auto; touch-action: pan-y; font: 500 15px/1.45 var(--body); }
+#edPBody p { margin: 6px 0; }
+#edPFoot { display: flex; gap: 8px; padding: 0 16px 14px; }
+#edPFoot .btn { flex: 1; font-size: 17px; padding: 8px 10px; }
+.edEv { display: grid; grid-template-columns: 34px 1fr 34px; grid-template-rows: auto auto; gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 2px dashed #e4dccb; }
+.edEv .ico { grid-row: span 2; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--ink); font-size: 18px; }
+.edEv small { grid-column: 2; font: 600 12px var(--body); opacity: .65; }
+.edEv .x { grid-column: 3; grid-row: 1 / span 2; }
+#edJson { width: 100%; min-height: 160px; padding: 8px; border-radius: 10px; border: 2px solid var(--ink); font: 12px/1.35 ui-monospace, monospace; resize: vertical; }
+.edTestList { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.seg.swatch button { padding: 5px 9px; }
+.seg.swatch i { display: block; width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--ink); }
+.seg.swatch button.on { background: var(--sun); }

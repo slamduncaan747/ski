@@ -1,6 +1,6 @@
 import { clamp, lerp, makeRng, smooth } from '../core/math';
 import { Terrain, type Pad } from './terrain';
-import type { CourseDef, EventDef, GapDef, PickupSpec, Surface, ZoneDef } from './types';
+import type { CourseDef, EventDef, GapDef, MoverDef, PickupSpec, Surface, ZoneDef } from './types';
 
 export type ObstacleKind = 'tree' | 'rock' | 'post' | 'hut';
 export interface Obstacle { id: number; x: number; z: number; r: number; kind: ObstacleKind }
@@ -11,6 +11,10 @@ export interface Rail { id: number; x: number; z: number; len: number; h: number
 export interface Gate { i: number; x: number; z: number; w: number; color: 'red' | 'blue'; passed: boolean; missed: boolean }
 export interface Pickup { x: number; y: number; z: number; got: boolean; key: string }
 export interface Lift { a: { x: number; z: number }; b: { x: number; z: number }; towers: { x: number; z: number; top: number }[] }
+export interface Boost { x: number; z: number; w: number; len: number }
+export interface Mover { id: number; kind: MoverDef['kind']; ax: number; az: number; bx: number; bz: number; period: number; phase: number; r: number; dur: number }
+/** A mover's pose at some moment. `on` is false while a boulder waits between rolls. */
+export interface MoverPose { x: number; z: number; vx: number; vz: number; heading: number; on: boolean; roll: number }
 
 const CELL = 8;
 
@@ -29,6 +33,8 @@ export class World {
   readonly gaps: GapDef[];
   readonly pads: Pad[] = [];
   readonly lifts: Lift[] = [];
+  readonly boosts: Boost[] = [];
+  readonly movers: Mover[] = [];
   readonly secretRocks: { x: number; z: number; s: number }[] = [];
   private grid = new Map<number, Obstacle[]>();
   private clearings: { x: number; z: number; r: number }[] = [];
@@ -55,6 +61,15 @@ export class World {
       const x = T.cx(r.z) + r.lx;
       const lift = r.kind === 'box' ? 0.3 : r.kind === 'log' ? 0.42 : 0.15;
       this.rails.push({ id, x, z: r.z, len: r.len, h: r.h, kind: r.kind, y0: T.heightAt(x, r.z - r.len / 2) + r.h + lift, y1: T.heightAt(x, r.z + r.len / 2) + r.h + lift });
+    });
+    for (const b of def.boosts ?? []) this.boosts.push({ x: T.cx(b.z) + b.lx, z: b.z, w: b.w ?? 4, len: 5 });
+    (def.movers ?? []).forEach((m, id) => {
+      const z1 = m.z1 ?? m.z0, ax = T.cx(m.z0) + m.lx0, bx = T.cx(z1) + m.lx1, dist = Math.hypot(bx - ax, z1 - m.z0);
+      const boulder = m.kind === 'boulder';
+      this.movers.push({
+        id, kind: m.kind, ax, az: m.z0, bx, bz: z1, phase: m.phase ?? 0, r: boulder ? 2.3 : 2.7,
+        period: m.period ?? (boulder ? 7 : 22), dur: boulder ? dist / 15 : 0,
+      });
     });
     this.buildClearings();
     this.placeForest();
@@ -90,6 +105,33 @@ export class World {
   }
 
   get length(): number { return this.def.length; }
+
+  /** The boost pad under (x, z), if any. */
+  boostAt(x: number, z: number): Boost | null {
+    for (const b of this.boosts) if (Math.abs(z - b.z) < b.len / 2 && Math.abs(x - b.x) < b.w / 2) return b;
+    return null;
+  }
+
+  /** Where a mover is at time t (seconds since the run started). Pure, so every racer sees the same thing. */
+  moverAt(m: Mover, t: number, out: MoverPose = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, on: true, roll: 0 }): MoverPose {
+    const dx = m.bx - m.ax, dz = m.bz - m.az;
+    let u: number, du: number;
+    if (m.kind === 'snowcat') {
+      // Grooming back and forth, easing at each end.
+      const w = (Math.PI * 2) / m.period, a = w * t + m.phase * Math.PI * 2;
+      u = (1 - Math.cos(a)) / 2; du = (Math.sin(a) * w) / 2;
+      out.on = true;
+    } else {
+      // A boulder rolls across, then the next one comes a few seconds later.
+      const tc = ((t + m.phase * m.period) % m.period + m.period) % m.period;
+      u = clamp(tc / m.dur, 0, 1); du = tc < m.dur ? 1 / m.dur : 0;
+      out.on = tc < m.dur + 0.4;
+      out.roll = tc * 15 / m.r;
+    }
+    out.x = m.ax + dx * u; out.z = m.az + dz * u; out.vx = dx * du; out.vz = dz * du;
+    if (Math.abs(du) > 1e-4) out.heading = Math.atan2(out.vx, out.vz);
+    return out;
+  }
   /** The zone covering z, if the course has zones. */
   zoneAt(z: number): ZoneDef | null {
     let out: ZoneDef | null = null;
@@ -152,6 +194,12 @@ export class World {
       if (p.kind === 'penguins') C.push({ x: T.cx(p.z) + p.lx, z: p.z, r: p.r + 6 });
     }
     for (const f of T.forks) C.push({ x: T.cx(f.z0 + 18), z: f.z0 + 18, r: 5 });
+    for (const b of this.boosts) C.push({ x: b.x, z: b.z, r: b.w / 2 + 4 });
+    for (const m of this.movers) {
+      const n = Math.ceil(Math.hypot(m.bx - m.ax, m.bz - m.az) / 4);
+      for (let i = 0; i <= n; i++) C.push({ x: lerp(m.ax, m.bx, i / n), z: lerp(m.az, m.bz, i / n), r: m.r + 4 });
+    }
+    for (const ev of d.events) for (const z of ev.kind === 'power' ? this.boxRows(ev) : []) for (const b of this.boxSpots(z)) C.push({ x: b.x, z: b.z, r: 3.5 });
     for (const f of d.features) {
       if (f.kind === 'lake') C.push({ x: T.cx(f.z) + f.lx, z: f.z, r: f.r + 7 });
       if (f.kind === 'gully') for (let z = f.z0 - 16; z <= f.z1 + 16; z += 5) C.push({ x: T.cx(z) + f.lx, z, r: f.w + 6 });
@@ -160,7 +208,7 @@ export class World {
     }
     // Slalom gates and pickup lines get corridors so they are never buried in trees.
     for (const ev of d.events) for (const g of this.makeGates(ev)) C.push({ x: g.x, z: g.z, r: g.w / 2 + 5 });
-    for (const spec of [...d.flakes, ...d.events.flatMap(e => e.pickups ?? [])]) for (const p of this.resolvePickups([spec], 'probe')) C.push({ x: p.x, z: p.z, r: 3.5 });
+    for (const spec of [...d.flakes, ...(d.coins ?? []), ...d.events.flatMap(e => e.pickups ?? [])]) for (const p of this.resolvePickups([spec], 'probe')) C.push({ x: p.x, z: p.z, r: 3.5 });
   }
 
   private cleared(x: number, z: number): boolean {
@@ -268,6 +316,26 @@ export class World {
       if (!fk || fk.f < 0.8) continue;
       const x = T.cx(z) + fk.groom + Math.sin(z * 0.05) * fk.groomW * 0.35;
       out.push({ x, y: this.rideY(x, z) + 1.2, z, got: false, key: `${prefix}:coin:${Math.round(x)},${Math.round(z)}` });
+    }
+    return out;
+  }
+
+  /** Rows of item boxes in a power race: the event's own, or one every ~170 m clear of the start and finish. */
+  boxRows(ev: EventDef): number[] {
+    if (ev.boxes?.length) return ev.boxes;
+    const L = this.def.length, n = Math.max(2, Math.round((L - 260) / 170)), out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(Math.round(110 + ((L - 260) * i) / Math.max(1, n - 1)));
+    return out;
+  }
+
+  /** Where the boxes of one row sit: spread across the piste, or across both lanes of a fork. */
+  boxSpots(z: number): { x: number; z: number }[] {
+    const T = this.terrain, fk = T.forkAt(z), c = T.cx(z), out: { x: number; z: number }[] = [];
+    if (fk && fk.f > 0.3) {
+      for (const lx of [fk.groom - fk.groomW * 0.4, fk.groom + fk.groomW * 0.4, fk.chute]) out.push({ x: c + lx, z });
+    } else {
+      const w = Math.min(this.def.pisteW * 0.62, 16);
+      for (let i = 0; i < 5; i++) out.push({ x: c + lerp(-w, w, i / 4), z });
     }
     return out;
   }

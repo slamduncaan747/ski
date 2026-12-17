@@ -5,20 +5,22 @@ import { CameraRig, type CamTarget } from '../render/camera';
 import { CourseView } from '../render/courseView';
 import { AvalancheView, GateView, PickupView, PrizeView, Puffs, Tracks, Weather } from '../render/fx';
 import { Gfx, type Quality } from '../render/gfx';
+import { BoostView, MoverView, PowerView } from '../render/power';
 import { disposeTree, nameTag } from '../render/materials';
 import { SkierRig, YetiRig, type PoseState, type RigOpts } from '../render/rig';
 import { Bot } from '../sim/bot';
 import { NO_INPUT, Skier, type SkierInput } from '../sim/skier';
 import { hex } from '../ui/format';
 import { Hud } from '../ui/hud';
+import { Editor, type EditorHost } from '../ui/editor';
 import { Menus, type MenuHost } from '../ui/menus';
-import { COURSES } from '../world/courses';
 import type { CourseDef, EventDef } from '../world/types';
 import { World } from '../world/world';
 import { JACKETS, skiById } from './gear';
 import { Input, type Action } from './input';
+import { levels } from './levels';
 import { applyResult, nextEvent } from './progress';
-import { Run, type RunEvent, type SfxName } from './run';
+import { Run, type RunEvent, type RunTune, type SfxName } from './run';
 import { decodeGhost, defaultSave, GHOST_FIELDS, GHOST_HZ, loadSave, writeSave, type SaveData } from './save';
 import type { CoachDevice } from './tutorial';
 
@@ -35,7 +37,7 @@ const store = (() => { try { return window.localStorage; } catch { return null; 
  * Owns the frame loop and every long-lived system. Moves between menus (with a bot skiing
  * behind them), runs, pause and results; turns Run events into sound, particles and HUD.
  */
-export class App implements MenuHost {
+export class App implements MenuHost, EditorHost {
   readonly gfx: Gfx;
   readonly audio = new AudioEngine();
   readonly input: Input;
@@ -45,6 +47,9 @@ export class App implements MenuHost {
   readonly weather: Weather;
   readonly hud = new Hud();
   readonly menus: Menus;
+  readonly editor: Editor;
+  /** Set while a level is being test-ridden from the editor. */
+  private testing: { bot: boolean } | null = null;
   save: SaveData;
   mode: Mode = 'boot';
   world: World | null = null;
@@ -62,6 +67,10 @@ export class App implements MenuHost {
   private ghost: SkierRig | null = null;
   private runViews: { dispose(): void; update?(t: number): void }[] = [];
   private avalanche: AvalancheView | null = null;
+  private movers: MoverView | null = null;
+  private boosts: BoostView | null = null;
+  private powerView: PowerView | null = null;
+  private drawn: { x: number; y: number; z: number; heading: number }[] = [];
   private attract: Attract | null = null;
   private acc = 0;
   private last = performance.now();
@@ -100,7 +109,10 @@ export class App implements MenuHost {
     this.input.onMark = m => this.hud.ripple(m.x, m.y, m.kind, m.side);
     addEventListener('pointerdown', () => this.audio.init(), { capture: true });
     this.menus = new Menus(this);
+    this.editor = new Editor(this);
     document.getElementById('pauseBtn')!.onclick = () => this.pause();
+    const itemBtn = document.getElementById('itemBtn')!;
+    itemBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); this.audio.init(); if (this.mode === 'play') this.run?.useItem(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.mode === 'play') this.pause(); });
     this.applySettings();
     if (/debug/.test(location.hash)) { this.fps.debug = true; (window as unknown as { __app: App }).__app = this; }
@@ -108,7 +120,7 @@ export class App implements MenuHost {
 
   async boot(): Promise<void> {
     await document.fonts?.load('40px Anton').catch(() => undefined);
-    const c = COURSES.find(k => k.id === this.save.lastCourse) ?? COURSES[0];
+    const c = levels.get(this.save.lastCourse) ?? levels.list()[0];
     await this.loadCourse(c);
     this.toMenus();
     this.menus.showTitle();
@@ -132,14 +144,14 @@ export class App implements MenuHost {
   }
 
   resetProgress(): void {
-    const settings = this.save.settings;
-    this.save = { ...defaultSave(), settings };
+    const { settings, admin } = this.save;
+    this.save = { ...defaultSave(), settings, admin };
     this.persist();
     this.dress();
   }
 
   play(courseId: string, eventId: string | null): void {
-    const course = COURSES.find(c => c.id === courseId) ?? COURSES[0];
+    const course = levels.get(courseId) ?? levels.list()[0];
     const ev = eventId ? course.events.find(e => e.id === eventId) ?? null : null;
     this.menus.hide();
     this.audio.init();
@@ -162,7 +174,30 @@ export class App implements MenuHost {
 
   quit(): void {
     this.toMenus();
+    if (this.testing) { this.testing = null; this.menus.showEditor(); this.editor.shown(); return; }
     this.menus.showMap();
+  }
+
+  // ---------- Level editor ----------
+  editLevel(which: string): void {
+    const def = which === 'new' || which === 'import' ? levels.create('My Level') : levels.get(which);
+    if (!def) return;
+    this.menus.showEditor();
+    this.editor.edit(def, which === 'new');
+    this.editor.shown();
+    if (which === 'import') this.editor.openImport();
+  }
+
+  editorBack(): void { this.editor.back(); }
+
+  closeEditor(): void {
+    this.menus.showTitle();
+    this.menus.openAdmin();
+  }
+
+  test(courseId: string, eventId: string | null, bot: boolean): void {
+    this.testing = { bot };
+    this.play(courseId, eventId);
   }
 
   pause(): void {
@@ -204,15 +239,18 @@ export class App implements MenuHost {
   }
 
   private async loadCourse(c: CourseDef): Promise<void> {
-    if (this.world && this.course?.id === c.id) return;
+    if (this.world && this.course === c) return;
     this.loading.classList.remove('hidden');
     await new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 30)));
     this.endRun(); this.stopAttract();
-    this.view?.dispose();
+    this.view?.dispose(); this.movers?.dispose(); this.boosts?.dispose();
     let w = this.worlds.get(c.id);
-    if (!w) { w = new World(c); this.worlds.set(c.id, w); }
+    // Edited levels are new objects, so a stale world for the same id is rebuilt.
+    if (!w || w.def !== c) { w = new World(c); this.worlds.set(c.id, w); }
     this.world = w; this.course = c;
     this.view = new CourseView(w, this.gfx.scene);
+    this.movers = w.movers.length ? new MoverView(w, this.gfx.scene) : null;
+    this.boosts = w.boosts.length ? new BoostView(w, this.gfx.scene) : null;
     this.gfx.applyTheme(c.theme);
     this.audio.setTheme(c.theme);
     this.applySettings();
@@ -243,9 +281,12 @@ export class App implements MenuHost {
     this.endRun(); this.stopAttract();
     this.lastEvent = ev;
     const ghostStr = ev?.ghost ? s.ghosts[ev.id] : undefined;
+    const A = s.admin, base = skiById(s.gear.ski), auto = this.autopilotOn || A.autopilot || !!this.testing?.bot;
+    const tune: RunTune = { god: A.god, rivalPace: A.rivalPace, itemRate: A.itemRate, autoItems: auto };
     const run = this.run = new Run(w, ev, {
-      stats: skiById(s.gear.ski), ghost: ghostStr ? decodeGhost(ghostStr) : null,
+      stats: { ...base, speed: base.speed * A.speed }, ghost: ghostStr ? decodeGhost(ghostStr) : null,
       flakesTaken: new Set(s.flakes), secretFound: s.secrets.includes(w.def.id),
+      seed: Math.floor(Math.random() * 1e6), tune,
     });
     const colors: number[] = [];
     for (const r of run.racers) {
@@ -260,7 +301,11 @@ export class App implements MenuHost {
     if (run.coins.length) this.runViews.push(new PickupView(run.coins, 'coin', sc));
     if (run.prizes.length) this.runViews.push(new PrizeView(run.prizes, sc));
     if (run.kind === 'avalanche' || w.def.zones?.some(z => z.avalanche)) this.avalanche = new AvalancheView(w, sc);
-    this.autopilot = this.autopilotOn ? new Bot(w, { skill: 0.92, line: 0, tricks: true, seed: 9, gates: run.gates, pickups: run.tokens.length ? run.tokens : undefined }) : null;
+    if (run.power) this.powerView = new PowerView(run.power, w, run.racers.length, sc);
+    this.autopilot = auto ? new Bot(w, {
+      skill: 0.92, line: 0, tricks: run.kind !== 'power' && run.kind !== 'rivals', seed: 9, gates: run.gates, pickups: run.tokens.length ? run.tokens : undefined,
+      dyn: () => run.dynamic(), seek: () => run.power?.wants(0) ?? [], risk: 1,
+    }) : null;
     this.hud.setup(run, colors);
     this.hud.show(true);
     this.tracks.clear(); this.puffs.clear();
@@ -278,6 +323,7 @@ export class App implements MenuHost {
     for (const v of this.runViews) v.dispose();
     this.runViews = [];
     this.avalanche?.dispose(); this.avalanche = null;
+    this.powerView?.dispose(); this.powerView = null;
     if (this.wo || this.snowK) { this.wo = 1; this.snowK = 0; this.applyAtmos(0, 0); this.wo = 0; }
     this.run = null; this.autopilot = null;
     this.hud.show(false); this.hud.clearBanner();
@@ -318,7 +364,8 @@ export class App implements MenuHost {
     this.mode = 'results';
     const reward = applyResult(this.save, run.course, run.event, r);
     this.persist();
-    const n = run.event ? nextEvent(this.save, run.event.id) : null;
+    const n = run.event && !this.testing ? nextEvent(this.save, run.event.id) : null;
+    document.getElementById('resMap')!.textContent = this.testing ? 'Editor' : 'Map';
     this.hud.show(false); this.hud.clearBanner();
     this.audio.setLive(false);
     this.menus.showResults(r, reward, run.event, run.course, !!n, i => this.audio.star(i));
@@ -333,7 +380,8 @@ export class App implements MenuHost {
     }
     const M = this.menus;
     if (this.mode === 'play') {
-      if (a === 'pause' || a === 'back') this.pause();
+      if (a === 'pause') this.pause();
+      else if (a === 'item') this.run?.useItem();
       else if (a === 'restart') this.restart();
       else if (a === 'reset') this.run?.respawn();
       else if (a === 'cam') {
@@ -367,7 +415,8 @@ export class App implements MenuHost {
     this.input.holdLive = this.mode === 'play' && !!this.run && !this.run.done && !this.autopilot;
     const inp = this.input.poll();
     for (const a of this.input.takeActions()) this.onAction(a);
-    if (!this.world || !this.view) return;
+    // The editor covers the screen: don't spend the GPU on a mountain nobody can see.
+    if (!this.world || !this.view || this.menus.screen === 'editor') return;
     const wdt = this.mode === 'paused' ? 0 : dt;
     this.t += wdt;
     if (this.run && (this.mode === 'play' || this.mode === 'results')) this.stepRun(dt, inp);
@@ -383,6 +432,8 @@ export class App implements MenuHost {
     }
     this.gfx.placeSun(tg.x, tg.y, tg.z);
     this.view.update(this.t, wdt, tg.z, this.run?.penguins);
+    this.movers?.update(this.run ? this.run.age : this.t, wdt, this.puffs, this.course!.theme.snowLit);
+    this.boosts?.update(this.t);
     this.view.goggles.visible = this.run ? this.run.secretVisible : !this.save.secrets.includes(this.world.def.id);
     this.smoke(wdt, tg.z);
     this.puffs.update(wdt);
@@ -490,13 +541,16 @@ export class App implements MenuHost {
       const act = this.actors[i];
       if (!act) return;
       const P = this.drawSkier(r.id, r.skier, r.prev, act, dt, k, i === 0);
+      const d = this.drawn[i] ??= { x: 0, y: 0, z: 0, heading: 0 };
+      d.x = P.x; d.y = P.y; d.z = P.z; d.heading = P.heading;
       if (i === 0) {
         me = P;
         const t = this.target;
         t.x = P.x; t.y = P.y; t.z = P.z; t.vx = p.vx; t.vz = p.vz; t.airborne = p.airborne || !!p.grinding; t.flow = p.flowT > 0;
       } else if (act.tag) {
         act.tag.position.set(P.x, P.y + (r.def?.yeti ? 3.7 : 2.6), P.z);
-        act.tag.visible = Math.abs(r.skier.z - p.z) < 70;
+        // Hide it when the racer is right on top of the camera, where the tag would fill the screen.
+        act.tag.visible = Math.abs(r.skier.z - p.z) < 70 && act.tag.position.distanceToSquared(this.gfx.camera.position) > 36;
       }
     });
     void me;
@@ -516,6 +570,7 @@ export class App implements MenuHost {
       }
     }
     for (const v of this.runViews) v.update?.(this.t);
+    this.powerView?.update(this.t, dt, run.racers.map(r => r.skier), this.drawn, this.puffs);
     if (this.avalanche && dt > 0) this.avalanche.update(run.avalancheZ, this.t, this.puffs, run.avalancheLive);
     this.applyAtmos(run.whiteout, run.zoneDef?.snow ?? 0);
     this.hud.update(run, dt, { split, ghostZ });
@@ -642,6 +697,12 @@ export class App implements MenuHost {
       case 'multi': burst(36, 0xb3a6ff, 7, 0.6, 1, -1, 2); this.hud.flash(0.35); break;
       case 'penguin': burst(10, 0xffffff, 3, 0.6, 0.6, 6); break;
       case 'respawn': burst(18, 0xffffff, 4, 0.9, 0.7, 4); this.cam.snap(); break;
+      case 'boom': burst(60, this.course!.theme.snowLit, 10, 1.6, 1.4, 5, 6); burst(18, 0xff8a3d, 6, 0.8, 0.6, -1, 3); break;
+      case 'hit': burst(22, 0xffffff, 6, 0.9, 0.8, 6, 3); break;
+      case 'block': burst(20, 0x8fe8ff, 5, 0.6, 0.6, -1, 2); break;
+      case 'box': for (const c of [0xff6b5a, 0xffc23d, 0x3fd68a, 0x2f6fe4, 0x7b6cff]) burst(4, c, 4, 0.45, 0.6, -2, 2); break;
+      case 'poof': burst(10, 0xffffff, 3, 0.6, 0.5, 5); break;
+      case 'boost': burst(14, 0x5fe8ff, 4, 0.5, 0.5, -1, 1); this.cam.punch(3); break;
     }
   }
 
