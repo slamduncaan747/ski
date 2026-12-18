@@ -65,9 +65,11 @@ export class CameraRig {
     this.yaw += wrapAngle(yawT - this.yaw) * k(2.2);
     const high = this.style === 'high', zf = clamp((v - 6) / 30, 0, 1);
     this.flowK += ((t.flow ? 1 : 0) - this.flowK) * k(1.5);
-    let dist = (high ? 10.5 : 8.2) + zf * 1.8 + (tall ? 2 : 0) + (t.airborne ? 1.2 : 0) + this.flowK * 1.8;
-    let hgt = (high ? 8.5 : 3.9) + zf * 0.7 + (tall ? 3 : 0) + (t.airborne ? 0.8 : 0) + this.flowK * 0.6;
-    const lookAhead = 8 + zf * 5;
+    // Low and close: the snow rushing under the lens is what sells speed. The wide FOV (below) keeps the
+    // line ahead in view; 'high' is the calmer, overhead alternative.
+    let dist = (high ? 10.5 : 5.6) + zf * 1.1 + (tall ? 1.1 : 0) + (t.airborne ? 1.4 : 0) + this.flowK * 1.2;
+    let hgt = (high ? 8.5 : 2.35) + zf * 0.35 + (tall ? 1.1 : 0) + (t.airborne ? 0.9 : 0) + this.flowK * 0.3;
+    const lookAhead = 10 + zf * 9;
     // Steepness: sit as high above the snow behind as we would on the flat, and look down the fall line ahead.
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const rise = clamp(T.heightAt(t.x - sy * dist, t.z - cy * dist) - g, 0, dist * 0.9);
@@ -75,7 +77,7 @@ export class CameraRig {
     if (snap) { this.rise = rise; this.fall = drop; }
     this.rise += (rise - this.rise) * k(3); this.fall += (drop - this.fall) * k(2.5);
     hgt += this.rise * 0.9;
-    const lookH = 1.1 + (t.airborne ? 0.8 : 0) - Math.max(0, this.fall) * 0.3;
+    const lookH = 0.9 + (t.airborne ? 0.8 : 0) - Math.max(0, this.fall) * 0.3;
 
     if (this.mode === 'intro') {
       // Sweep from a wide front-on hero shot round to the chase position over the countdown.
@@ -109,13 +111,14 @@ export class CameraRig {
     this.shake = Math.max(0, this.shake - dt * 2.2);
     const s = this.shake * this.shake * 0.4, tt = performance.now() * 0.001;
     C.position.x += Math.sin(tt * 53) * s; C.position.y += Math.sin(tt * 61) * s * 0.7;
-    // Speed rumble.
-    const rum = clamp((v - 30) / 15, 0, 1) * 0.04;
-    C.position.y += Math.sin(tt * 37) * rum;
+    // Speed rumble: the snow chatters through the skis into the lens.
+    const rum = clamp((v - 22) / 20, 0, 1) * 0.05;
+    C.position.y += (Math.sin(tt * 37) + Math.sin(tt * 71) * 0.5) * rum; C.position.x += Math.sin(tt * 43) * rum * 0.5;
     this.a.set(this.camX + (t.x - this.camX) * 0.4, this.camY + this.dip * 0.5, t.z).add(this.look);
     C.lookAt(this.a);
     this.punchF = Math.max(0, this.punchF - dt * 30);
-    this.fov(dt, 58 + (tall ? 12 : 0) + clamp((v - 14) * 0.28, 0, 10) + this.flowK * 5, false, this.punchF);
+    // The lens widens as you pick up speed: the edges of the frame stretch and stream past.
+    this.fov(dt, 60 + (tall ? 14 : 0) + clamp((v - 12) * 0.5, 0, 17) + this.flowK * 5, false, this.punchF);
     this.snapNext = false;
   }
 

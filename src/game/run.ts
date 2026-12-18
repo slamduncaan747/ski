@@ -1,4 +1,4 @@
-import { clamp, fmtInt, fmtTime } from '../core/math';
+import { fmtInt, fmtTime } from '../core/math';
 import { Bot } from '../sim/bot';
 import { kickerFlight } from '../sim/flight';
 import { makeRng } from '../core/math';
@@ -6,6 +6,7 @@ import { NO_INPUT, Skier, type SimEvent, type SkiStats, type SkierInput } from '
 import type { CourseDef, EventDef, EventKind, RivalDef, ZoneDef } from '../world/types';
 import type { Gate, Kicker, MoverPose, Pickup, World } from '../world/world';
 import { Combo } from './combo';
+import { skiById } from './gear';
 import { referenceRun, refSpeedAt, refTimeAt, refZ } from './reference';
 import { GHOST_FIELDS, GHOST_HZ } from './save';
 import { ITEMS, Power } from './power';
@@ -17,7 +18,7 @@ export type SfxName =
   | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'ice' | 'powder' | 'coin' | 'chest' | 'zone' | 'slide'
   | 'boost' | 'item' | 'fire' | 'rocket' | 'boom' | 'shield' | 'hit' | 'hurdle';
 export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn' | 'coin' | 'chest' | 'multi'
-  | 'boom' | 'hit' | 'block' | 'box' | 'poof' | 'boost';
+  | 'boom' | 'hit' | 'block' | 'box' | 'poof' | 'boost' | 'turbo1' | 'turbo2';
 export type RunEvent =
   | { k: 'callout'; text: string; style: FeedbackStyle; big?: boolean }
   | { k: 'banner'; title: string; sub?: string }
@@ -94,7 +95,7 @@ export interface RunOpts {
 export interface RunTune {
   /** The player never wipes out. */
   god?: boolean;
-  /** Rival top-speed multiplier. */
+  /** Multiplies the speed stat of the rivals' skis (admin only: by default everyone races on the same rules). */
   rivalPace?: number;
   /** ? box refill-rate multiplier. */
   itemRate?: number;
@@ -106,6 +107,8 @@ export interface RunTune {
 export interface DynObstacle { x: number; z: number; vx: number; vz: number; r: number }
 
 const COUNTDOWN = 3.4;
+/** Slipstream reach: full effect up to `full` m behind a racer, fading out by `far`, within `side` m of their line. */
+export const DRAFT = { full: 6, far: 16, side: 1.8 } as const;
 const pose = (s: Skier) => ({ x: s.x, y: s.y, z: s.z, heading: s.heading, airSpin: s.airSpin, airPitch: s.airPitch, lean: s.lean });
 
 /**
@@ -136,6 +139,8 @@ export class Run {
   bestCombo = 0;
   tricks = 0;
   nearMisses = 0;
+  /** Mini-turbos fired and rollers pumped by the player. */
+  turbos = 0; pumps = 0;
   crashes = 0;
   gapsHit: string[] = [];
   flakesGot: string[] = [];
@@ -204,10 +209,12 @@ export class Run {
     this.racers.push({ id: 0, name: 'You', skier: player, bot: null, def: null, finish: null, prev: pose(player) });
     const rivals = event?.rivals ?? [];
     const lanes = [-4.5, 4.5, -9, 9, -13.5];
+    const others = () => this.skiers;
     rivals.forEach((def, i) => {
-      const sk = new Skier(world, { speed: 1, turn: 1, pop: 1, spin: 1 });
-      sk.speedScale = def.pace * (tune.rivalPace ?? 1);
-      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5, risk: def.risk ?? (i % 2 ? 0.7 : 0.2), dyn: () => this.dynamic(), seek: () => this.power?.wants(i + 1) ?? [] });
+      // Rivals ride real skis from the shop and steer with thumbs, like you: no hidden speed multipliers.
+      const ski = skiById(def.ski ?? 'rental');
+      const sk = new Skier(world, { speed: ski.speed * (tune.rivalPace ?? 1), turn: ski.turn, pop: ski.pop, spin: ski.spin });
+      const bot = new Bot(world, { skill: def.skill, line: def.line, tricks: false, seed: i + 5, risk: def.risk ?? (i % 2 ? 0.7 : 0.2), dyn: () => this.dynamic(), seek: () => this.power?.wants(i + 1) ?? [], others });
       const lx = lanes[i], z = -2.5;
       sk.reset(T.cx(z) + lx, z, T.fallYaw(z));
       this.racers.push({ id: i + 1, name: def.name, skier: sk, bot, def, finish: null, prev: pose(sk) });
@@ -222,7 +229,6 @@ export class Run {
     }
     this.power = this.kind === 'power' && event ? new Power(world, event, this.racers.length, opts.seed ?? 0) : null;
     if (this.power) { this.power.autoPlayer = !!tune.autoItems; this.power.boxRate = tune.itemRate ?? 1; }
-    this.rivalPace = tune.rivalPace ?? 1;
     if (this.kind === 'avalanche') { this.ref = referenceRun(world); this.avalancheZ = -event!.avalanche!.head; }
     else if (this.course.zones?.some(z => z.avalanche)) this.ref = referenceRun(world);
   }
@@ -235,7 +241,10 @@ export class Run {
   get avalancheLive(): boolean { return this.kind === 'avalanche' || (!!this.slide && !this.slide.done); }
   get done(): boolean { return this.state === 'finished' || this.state === 'failed'; }
   get raceTime(): number { return this.time + this.penalties; }
-  private rivalPace = 1;
+  /** The player is riding in someone's slipstream (for the callouts). */
+  private drafting = false;
+  /** Every racer's skier, player first. */
+  get skiers(): Skier[] { return this.racers.map(r => r.skier); }
   /** Placed racers count: races with rivals rank you. */
   get ranked(): boolean { return this.kind === 'rivals' || this.kind === 'power'; }
 
@@ -301,16 +310,18 @@ export class Run {
     if (this.state === 'countdown') {
       this.clock -= dt;
       const n = Math.ceil(this.clock);
-      if (n !== this.lastCount && n <= 3 && n >= 1) { this.lastCount = n; this.emit({ k: 'banner', title: String(n) }); this.sfx('count', false); }
+      if (n !== this.lastCount && n <= 3 && n >= 1) { this.lastCount = n; this.emit({ k: 'banner', title: String(n), sub: n === 3 && this.racers.length > 1 ? 'Crouch now · let go on GO for a rocket start' : undefined }); this.sfx('count', false); }
       if (this.clock <= 0) {
         this.state = 'running'; this.clock = 0;
-        for (const r of this.racers) r.skier.locked = false;
         this.emit({ k: 'banner', title: 'GO!' }); this.sfx('count', true);
-        const p = this.player; p.vx = Math.sin(p.heading) * 3; p.vz = Math.cos(p.heading) * 3;
+        // Everyone pushes out of the gate; a crouch let go right on GO rockets out.
+        for (const r of this.racers) r.skier.launch();
       }
+      for (const r of this.racers) r.skier.goIn = this.clock;
     } else if (this.state === 'running') this.time += dt;
 
     const L = this.course.length;
+    this.slipstream();
     for (const r of this.racers) {
       r.prev = pose(r.skier);
       let inp: SkierInput;
@@ -325,10 +336,7 @@ export class Run {
     if (this.power && this.state === 'running') { this.power.tick(dt, this.racers, this.order()); this.powerNotes(); }
 
     if (this.state === 'running') {
-      // Rubber band rivals a touch so races stay close.
       for (const r of this.racers) if (r.def) {
-        const gap = this.player.z - r.skier.z;
-        r.skier.speedScale = r.def.pace * this.rivalPace * clamp(1 + gap * 0.0005, 0.985, 1.05);
         if (r.finish === null && r.skier.z >= L) {
           r.finish = this.time;
           if (this.racers[0].finish === null) this.say(`${r.name} finished`, 'info');
@@ -363,7 +371,7 @@ export class Run {
   private onSim(e: SimEvent, p: Skier, C: Combo): void {
     switch (e.t) {
       case 'takeoff':
-        if (e.perfect) { this.say('Perfect pop!', 'good'); p.addFlow(0.05); }
+        if (e.perfect) this.say('Perfect pop!', 'good');
         this.sfx('pop', e.perfect);
         this.emit({ k: 'fx', type: 'pop', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
@@ -380,7 +388,6 @@ export class Run {
           if (e.quality === 'perfect') this.say('PERFECT · ' + e.trick.name + bonus, 'great', rot >= 2);
           else if (e.quality === 'clean') this.say(e.trick.name + bonus, 'good', rot >= 2);
           else this.say('Sketchy ' + e.trick.name + bonus, 'bad');
-          p.addFlow(Math.max(0.05, e.trick.pts / 2600) + (e.quality === 'perfect' ? 0.08 : 0) + rot * 0.04);
           this.sfx('land', e.quality);
         } else {
           C.extend(1.2);
@@ -403,7 +410,7 @@ export class Run {
         break;
       case 'grindEnd':
         C.add(e.trick.name, e.trick.pts); this.tricks++;
-        this.say(e.trick.name, 'good'); p.addFlow(0.08);
+        this.say(e.trick.name, 'good');
         break;
       case 'nearMiss': {
         // Threading the needle: a slow-mo beat, a chime and a burst of speed. Chains escalate.
@@ -413,27 +420,40 @@ export class Run {
         C.extend(2);
         this.nearMisses++;
         this.say((razor ? 'RAZOR!' : 'Close call') + (n > 1 ? ` ×${n}` : ''), razor ? 'great' : 'info', razor && n > 1);
-        p.addFlow(razor ? 0.12 : 0.06);
         this.sfx('near', n + (razor ? 100 : 0));
         this.emit({ k: 'slowmo', scale: razor ? 0.25 : 0.45, dur: razor ? 0.16 : 0.1 });
         this.emit({ k: 'flash', a: razor ? 0.5 : 0.22 });
         break;
       }
       case 'carve': {
-        if (C.active && C.carves < 10) { C.carves++; C.add('Carve', 25 + 35 * e.q, e.streak > 0 && e.streak % 4 === 0 ? 1 : 0); }
+        if (C.active && C.carves < 10) { C.carves++; C.add('Carve', 20 + 40 * e.q, e.tier === 2 ? 1 : 0); }
         else if (C.active) C.extend(1.6);
-        if (e.streak >= 4 && e.streak % 4 === 0) this.say(`RHYTHM ×${e.streak}`, e.streak >= 8 ? 'great' : 'good');
-        p.addFlow(0.015 + 0.035 * e.q);
-        this.sfx('carve', e.q);
         break;
       }
+      case 'turbo':
+        this.turbos++;
+        if (e.tier === 2) this.say('TURBO!', 'good');
+        this.sfx('carve', e.tier === 2 ? 1 : 0.6);
+        this.emit({ k: 'fx', type: e.tier === 2 ? 'turbo2' : 'turbo1', x: p.x, y: p.y, z: p.z, who: 0 });
+        break;
+      case 'pump':
+        this.pumps++;
+        if (C.active) C.extend(1.2);
+        this.say(`PUMP +${Math.round(e.dv * 3.6)}`, 'info');
+        this.sfx('carve', 0.4);
+        break;
+      case 'rocket':
+        this.say('ROCKET START!', 'great', true);
+        this.sfx('flow'); this.emit({ k: 'shake', a: 0.35 });
+        this.emit({ k: 'fx', type: 'turbo2', x: p.x, y: p.y, z: p.z, who: 0 });
+        break;
       case 'surface':
         this.say(e.s === 'ice' ? 'ICE' : 'POWDER', 'info');
         this.sfx(e.s === 'ice' ? 'ice' : 'powder');
         break;
       case 'bonk': this.sfx('bonk'); this.emit({ k: 'shake', a: 0.3 }); break;
       case 'gap':
-        C.add(e.gap.name, e.gap.pts); p.addFlow(0.15);
+        C.add(e.gap.name, e.gap.pts);
         this.say('GAP · ' + e.gap.name, 'gap', true); this.sfx('gate');
         if (!this.gapsHit.includes(e.gap.id)) this.gapsHit.push(e.gap.id);
         break;
@@ -442,7 +462,7 @@ export class Run {
         this.emit({ k: 'fx', type: 'flow', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
       case 'boost':
-        this.say('BOOST!', 'good'); this.sfx('boost'); p.addFlow(0.04); C.extend(1);
+        this.say('BOOST!', 'good'); this.sfx('boost'); C.extend(1);
         this.emit({ k: 'fx', type: 'boost', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
     }
@@ -535,6 +555,37 @@ export class Run {
         break;
     }
     P.notes.length = 0;
+  }
+
+  /**
+   * Slipstream, for every racer alike: tuck in a few metres behind someone and the air they push aside
+   * cuts your drag, so you close in and can slingshot past. It is how a race stays close without any
+   * rubber-banding.
+   */
+  private slipstream(): void {
+    const R = this.racers;
+    for (const a of R) {
+      const s = a.skier;
+      let k = 0;
+      if (s.grounded && s.tumble <= 0 && s.speed > 12) for (const b of R) {
+        const o = b.skier;
+        if (o === s || !o.grounded || o.tumble > 0 || o.speed < 10 || b.finish !== null) continue;
+        // Distance behind the leader along their direction of travel, and sideways off their line.
+        const v = o.speed, ux = o.vx / v, uz = o.vz / v, dx = o.x - s.x, dz = o.z - s.z;
+        const behind = dx * ux + dz * uz, side = Math.abs(dx * uz - dz * ux);
+        if (behind < 1.5 || behind > DRAFT.far || side > DRAFT.side) continue;
+        const near = behind < DRAFT.full ? 1 : 1 - (behind - DRAFT.full) / (DRAFT.far - DRAFT.full);
+        k = Math.max(k, near * (1 - side / DRAFT.side) ** 0.5);
+      }
+      s.draft += (k - s.draft) * Math.min(1, (k > s.draft ? 6 : 3) / 60);
+    }
+    // Tell the player when they are in someone's tow, and when they break out of it with the extra speed.
+    const p = this.player, on = p.draft > 0.45;
+    if (on && !this.drafting && this.state === 'running') { this.drafting = true; this.say('SLIPSTREAM', 'info'); }
+    else if (!on && this.drafting && p.draft < 0.15) {
+      this.drafting = false;
+      if (this.state === 'running' && p.speed > 18) { this.say('SLINGSHOT!', 'good'); this.combo.add('Slingshot', 150, 0); }
+    }
   }
 
   private collideRacers(): void {

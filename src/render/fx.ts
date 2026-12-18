@@ -102,12 +102,12 @@ export class Weather {
   private pos = new Float32Array(this.N * 3);
   private geo = new THREE.BufferGeometry();
   readonly points: THREE.Points;
-  private SK = 60;
+  private SK = 90;
   private spos = new Float32Array(this.SK * 6);
   private sgeo = new THREE.BufferGeometry();
   private smat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false });
   private streaks: THREE.LineSegments;
-  private sp = Array.from({ length: 60 }, () => ({ x: 0, y: 0, z: -1e5 }));
+  private sp = Array.from({ length: 90 }, () => ({ x: 0, y: 0, z: -1e5 }));
   density = 0.3;
 
   constructor(scene: THREE.Scene) {
@@ -129,15 +129,15 @@ export class Weather {
       P[i + 2] = z + w(P[i + 2] - z + dt * 0.3);
     }
     this.geo.attributes.position.needsUpdate = true;
-    const v = Math.hypot(vx, vz), a = clamp((v - 22) / 16, 0, 1) * 0.55;
+    const v = Math.hypot(vx, vz), a = clamp((v - 16) / 18, 0, 1) * 0.6;
     this.smat.opacity = a; this.streaks.visible = a > 0.01;
     if (!this.streaks.visible) return;
-    const fx = vx / v, fz = vz / v, L = v * 0.07;
+    const fx = vx / v, fz = vz / v, L = v * 0.09;
     for (let i = 0; i < this.SK; i++) {
       const p = this.sp[i], rel = (p.x - x) * fx + (p.z - z) * fz, side = (p.x - x) * fz - (p.z - z) * fx;
-      if (rel < -4 || rel > 50 || Math.abs(side) > 14) {
-        const f = 12 + Math.random() * 38, sd = (Math.random() - 0.5) * 26;
-        p.x = x + fx * f + fz * sd; p.z = z + fz * f - fx * sd; p.y = ground(p.x, p.z) + 0.4 + Math.random() * 5;
+      if (rel < -6 || rel > 40 || Math.abs(side) > 12) {
+        const f = 6 + Math.random() * 34, sd = (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 9);
+        p.x = x + fx * f + fz * sd; p.z = z + fz * f - fx * sd; p.y = ground(p.x, p.z) + 0.2 + Math.random() * 3.5;
       }
       this.spos.set([p.x, p.y, p.z, p.x - fx * L, p.y + L * 0.2, p.z - fz * L], i * 6);
     }

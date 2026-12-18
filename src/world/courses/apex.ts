@@ -1,6 +1,9 @@
 import { THEMES } from '../themes';
 import type { CourseDef } from '../types';
 import { RIVALS, rival } from './rivals';
+import { autoBerms } from './shape';
+
+const CENTER: [number, number, number][] = [[30, 0.0045, 0.3], [12, 0.013, 2], [5, 0.03, 1]];
 
 /** Course 5: the summit at dusk. Long, steep, two cliffs, a side pipe and a final big air. */
 export const APEX: CourseDef = {
@@ -12,10 +15,10 @@ export const APEX: CourseDef = {
   alt: 3480,
   theme: THEMES.dusk,
   length: 1600,
-  center: [[30, 0.0045, 0.3], [12, 0.013, 2], [5, 0.03, 1]],
+  center: CENTER,
   slopes: [[-110, 0.05], [10, 0.34], [200, 0.48], [360, 0.3], [520, 0.5], [660, 0.24], [800, 0.46], [980, 0.3], [1140, 0.48], [1300, 0.28], [1450, 0.38], [1580, 0.06], [1650, 0.02]],
   marker: 0x1b2440,
-  pisteW: 26,
+  pisteW: 19,
   wall: { w: 72, amp: 16, freq: 0.009 },
   bumps: 1.7,
   zones: [
@@ -25,14 +28,15 @@ export const APEX: CourseDef = {
     { z: 1440, name: 'Final Big Air' },
   ],
   features: [
+    ...autoBerms(CENTER, 40, 1420, 0.0038, 3.2, [[350, 570], [620, 660], [1130, 1170]]),
     { kind: 'fork', z0: 350, z1: 570, split: 16, chuteSplit: 12, chute: -1, ridge: 6, prize: 'chest' },
     { kind: 'ice', lx: 4, z: 720, r: 10, rz: 34 },
     { kind: 'cliff', z: 640, lx0: -30, lx1: 18, drop: 8 },
     { kind: 'cliff', z: 1150, lx0: -6, lx1: 40, drop: 6, run: 50 },
     { kind: 'gully', lx: -40, z0: 820, z1: 1010, w: 10, d: 6 },
     { kind: 'rollers', z0: 1310, z1: 1400, spacing: 18, amp: 1.6, halfW: 22 },
-    { kind: 'mound', lx: 18, z: 420, r: 5, h: 2.6, rz: 9 },
-    { kind: 'mound', lx: -18, z: 1020, r: 5, h: 2.2, rz: 8 },
+    { kind: 'mound', lx: 14, z: 420, r: 5, h: 2.6, rz: 9 },
+    { kind: 'mound', lx: -14, z: 1020, r: 5, h: 2.2, rz: 8 },
     { kind: 'pad', lx: 0, z: 1675, r: 26, edge: 18 },
   ],
   kickers: [
@@ -85,7 +89,7 @@ export const APEX: CourseDef = {
       id: 'apex-champ', kind: 'rivals', name: 'Apex Championship',
       blurb: 'The best on the mountain, the yeti included. Win it all.',
       stars: [3, 2, 1],
-      rivals: [rival(RIVALS.mika, 0.97), rival(RIVALS.bram, 0.99), rival(RIVALS.sasha, 1.0), rival(RIVALS.yeti, 1.05)],
+      rivals: [rival(RIVALS.mika, 0.9, 'twin'), rival(RIVALS.bram, 0.94, 'racer'), rival(RIVALS.sasha, 0.96, 'racer'), rival(RIVALS.yeti, 1, 'gold')],
     },
     {
       id: 'apex-avalanche', kind: 'avalanche', name: 'The Big One',

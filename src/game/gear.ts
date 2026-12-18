@@ -25,3 +25,7 @@ export const HATS: HatDef[] = [
 export const JACKETS = [0xff6b5a, 0x3fb6a8, 0xffc23d, 0x7b6cff, 0xff8fc7, 0x2f6fe4, 0x2b2f4a, 0xf6f8ff];
 
 export const skiById = (id: string): SkiDef => SKIS.find(s => s.id === id) ?? SKIS[0];
+
+/** The fastest skis a player could own by the time they have `stars` stars (for calibrating events). */
+export const expectedSkis = (stars: number): SkiDef =>
+  SKIS.filter(s => s.stars <= stars && s.id !== 'gold').reduce((a, b) => (b.speed > a.speed ? b : a), SKIS[0]);

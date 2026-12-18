@@ -1,6 +1,9 @@
 import { THEMES } from '../themes';
 import type { CourseDef } from '../types';
 import { RIVALS, rival } from './rivals';
+import { autoBerms } from './shape';
+
+const CENTER: [number, number, number][] = [[24, 0.0052, 0], [10, 0.015, 1.2], [8, 0.026, 2.2]];
 
 /** Course 2: steeper, tree islands and scattered glade pines; a side half-pipe under a bridge. */
 export const PINECREST: CourseDef = {
@@ -12,10 +15,10 @@ export const PINECREST: CourseDef = {
   alt: 2240,
   theme: THEMES.midday,
   length: 1250,
-  center: [[24, 0.0052, 0], [10, 0.015, 1.2]],
-  slopes: [[-110, 0.04], [10, 0.24], [200, 0.31], [380, 0.22], [520, 0.35], [700, 0.25], [900, 0.33], [1100, 0.2], [1230, 0.05], [1300, 0.02]],
+  center: CENTER,
+  slopes: [[-110, 0.04], [10, 0.28], [200, 0.36], [380, 0.24], [520, 0.42], [700, 0.27], [900, 0.4], [1100, 0.24], [1230, 0.05], [1300, 0.02]],
   marker: 0xe8473c,
-  pisteW: 26,
+  pisteW: 18,
   wall: { w: 78, amp: 14, freq: 0.009 },
   bumps: 1.4,
   zones: [
@@ -24,11 +27,12 @@ export const PINECREST: CourseDef = {
     { z: 940, name: 'Lodge Run' },
   ],
   features: [
+    ...autoBerms(CENTER, 40, 1180, 0.004, 3.2),
     { kind: 'ice', lx: -6, z: 580, r: 9, rz: 30 },
     { kind: 'ice', lx: 8, z: 1060, r: 8, rz: 26 },
     { kind: 'gully', lx: 42, z0: 420, z1: 650, w: 10, d: 6 },
     { kind: 'rollers', z0: 960, z1: 1040, spacing: 18, amp: 1.4, halfW: 22 },
-    { kind: 'mound', lx: -20, z: 610, r: 6, h: 2.2, rz: 9 },
+    { kind: 'mound', lx: -14, z: 610, r: 6, h: 2.2, rz: 9 },
     { kind: 'pad', lx: 0, z: 1325, r: 24, edge: 16 },
   ],
   kickers: [
@@ -75,7 +79,7 @@ export const PINECREST: CourseDef = {
       id: 'pine-rivals', kind: 'rivals', name: 'Pine Cup',
       blurb: 'Three local racers, one podium. Beat them to the lodge.',
       stars: [3, 2, 1],
-      rivals: [rival(RIVALS.pip, 0.9), rival(RIVALS.juno, 0.94), rival(RIVALS.mika, 0.95)],
+      rivals: [rival(RIVALS.pip, 0.66, 'rental'), rival(RIVALS.juno, 0.76, 'carver'), rival(RIVALS.mika, 0.84, 'rental')],
     },
     {
       id: 'pine-gs', kind: 'slalom', name: 'Giant Slalom',

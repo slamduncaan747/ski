@@ -19,8 +19,12 @@ function makeSnowTex(): THREE.CanvasTexture {
   g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
   // Groomer corduroy down the fall line, so speed and slope shape read at a glance.
   for (let x = 0; x < 256; x += 16) { g.fillStyle = 'rgba(100,118,165,.12)'; g.fillRect(x, 0, 5, 256); g.fillStyle = 'rgba(140,150,180,.05)'; g.fillRect(x + 5, 0, 2, 256); }
-  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(110,125,210,${0.06 + rnd() * 0.08})`; g.beginPath(); g.ellipse(rnd() * 256, rnd() * 256, 3 + rnd() * 9, 1.5 + rnd() * 3, rnd() * 3, 0, 7); g.fill(); }
-  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${150 + rnd() * 60},${170 + rnd() * 50},230,${0.04 + rnd() * 0.05})`; g.beginPath(); g.ellipse(rnd() * 256, rnd() * 256, 2 + rnd() * 6, 1 + rnd() * 2, rnd() * 3, 0, 7); g.fill(); }
+  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(110,125,210,${0.08 + rnd() * 0.1})`; g.beginPath(); g.ellipse(rnd() * 256, rnd() * 256, 3 + rnd() * 9, 1.5 + rnd() * 3, rnd() * 3, 0, 7); g.fill(); }
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(${150 + rnd() * 60},${170 + rnd() * 50},230,${0.05 + rnd() * 0.07})`; g.beginPath(); g.ellipse(rnd() * 256, rnd() * 256, 2 + rnd() * 6, 1 + rnd() * 2, rnd() * 3, 0, 7); g.fill(); }
+  // Chatter across the corduroy and scattered ice crystals: detail that streams under you at speed (the
+  // stripes alone run with you and hide how fast you are going).
+  for (let i = 0; i < 240; i++) { g.fillStyle = `rgba(95,110,190,${0.07 + rnd() * 0.09})`; g.fillRect(rnd() * 256, rnd() * 256, 6 + rnd() * 16, 1 + rnd() * 1.5); }
+  for (let i = 0; i < 160; i++) { g.fillStyle = `rgba(255,255,255,${0.5 + rnd() * 0.5})`; g.fillRect(rnd() * 256, rnd() * 256, 1.5, 1.5); }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
@@ -56,6 +60,8 @@ export class CourseView {
     this.buildForest();
     this.buildBackdrop();
     this.buildFeatures();
+    this.buildTunnels();
+    this.buildCrevasses();
     this.buildMarkers();
     for (const p of world.def.props) this.buildProp(p);
     this.goggles = this.buildGoggles();
@@ -82,15 +88,15 @@ export class CourseView {
     const mat = new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, map: snowTex });
     const C = (h: number) => new THREE.Color(h);
     const snowW = C(th.snowLit), snowB = C(th.snowShade), snowSun = C(th.snowWarm), rockA = C(th.rock[0]), rockB = C(th.rock[1]);
-    const ice = C(0x8fd3f0), iceW = C(0xd8f3ff), c = new THREE.Color();
+    const ice = C(0x8fd3f0), iceW = C(0xd8f3ff), crevA = C(0x6fb8e6), crevB = C(0x0d2a52), c = new THREE.Color();
     const sun = new THREE.Vector3(...th.sunDir).normalize();
-    const STEP = 2, cols = Math.floor((T.x1 - T.x0) / STEP) + 1;
+    const STEP = 2, cols = Math.floor((T.lx1 - T.lx0) / STEP) + 1;
     for (let zs = T.z0; zs < T.z1 - 1; zs += 100) {
       const rows = Math.floor(Math.min(100, T.z1 - 1 - zs) / STEP) + 1;
       const pos = new Float32Array(rows * cols * 3), col = new Float32Array(rows * cols * 3), uv = new Float32Array(rows * cols * 2);
       let pi = 0, ui = 0;
       for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
-        const x = T.x0 + q * STEP, z = zs + r * STEP, h = T.heightAt(x, z), pd = T.pisteDist(x, z);
+        const z = zs + r * STEP, x = T.cx(z) + T.lx0 + q * STEP, h = T.heightAt(x, z), pd = T.pisteDist(x, z);
         const gx = (T.heightAt(x + 2, z) - T.heightAt(x - 2, z)) / 4, gz = (T.heightAt(x, z + 2) - T.heightAt(x, z - 2)) / 4, s = Math.hypot(gx, gz);
         pos[pi] = x; pos[pi + 1] = h; pos[pi + 2] = z;
         const groomed = pd < 2 && s < 0.6;
@@ -107,7 +113,9 @@ export class CourseView {
           const rk = smooth((s - 0.8) / 0.5) * clamp(0.35 + 0.65 * Math.abs(Math.sin(x * 0.031 + z * 0.017) * Math.sin(z * 0.023 - h * 0.05)), 0, 1);
           c.lerp(band > 0.5 ? rockB : rockA, rk * 0.85);
         }
-        if (T.onLake(x, z)) c.copy(ice).lerp(iceW, 0.5 + 0.5 * Math.sin(x * 0.3 + z * 0.11) * Math.sin(z * 0.23));
+        const cv = T.crevasses.length ? T.crevasseAt(x, z) : null;
+        if (cv) c.lerp(crevA, smooth(cv.open * 1.4)).lerp(crevB, smooth((cv.open - 0.45) * 2));
+        else if (T.onLake(x, z)) c.copy(ice).lerp(iceW, 0.5 + 0.5 * Math.sin(x * 0.3 + z * 0.11) * Math.sin(z * 0.23));
         else if (T.onIce(x, z)) c.lerp(ice, 0.38 + 0.14 * Math.sin(x * 0.5 + z * 0.09)).lerp(iceW, 0.25 * (0.5 + 0.5 * Math.sin(z * 0.31 - x * 0.2))); // packed ice: a glossy blue sheen
         void d;
         col[pi] = c.r; col[pi + 1] = c.g; col[pi + 2] = c.b;
@@ -141,24 +149,26 @@ export class CourseView {
       for (let v = b + STEP; v < hi + STEP; v += STEP) out.push(v);
       return out;
     };
-    const xs = axis(T.x0, T.x1, -X, X), zs = axis(T.z0, zEnd, T.z0 - 900, zEnd + 1400), nx = xs.length, nz = zs.length;
+    const xs = axis(T.lx0, T.lx1, -X, X), zs = axis(T.z0, zEnd, T.z0 - 900, zEnd + 1400), nx = xs.length, nz = zs.length;
     const treeY = T.profAt(this.def.length) + 60;
     const far = (x: number, z: number): number => {
       const zc = clamp(z, T.z0, zEnd);
       const b = T.profAt(zc) - 300 + Math.max(0, T.z0 - z) * 0.35 - Math.max(0, z - zEnd) * 0.12;
       return b + 170 * fbm(x / 520, z / 520, 3, seed + 5) + 55 * fbm(x / 140, z / 140, 2, seed + 9);
     };
-    const H = new Float32Array(nx * nz);
+    // Columns are offsets across the run (lx), so the seam follows the run's path through corners.
+    const H = new Float32Array(nx * nz), WX = new Float32Array(nx * nz);
     for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
-      const x = xs[i], z = zs[k], xc = clamp(x, T.x0, T.x1), zc = clamp(z, T.z0, zEnd);
-      const dd = Math.hypot(x - xc, z - zc);
+      const lx = xs[i], z = zs[k], zc = clamp(z, T.z0, zEnd), lxc = clamp(lx, T.lx0, T.lx1), c0 = T.cx(zc);
+      const x = c0 + lx, xc = c0 + lxc, dd = Math.hypot(lx - lxc, z - zc);
+      WX[i + k * nx] = x;
       H[i + k * nx] = dd < 0.01 ? T.heightAt(x, z) : lerp(T.heightAt(xc, zc), far(x, z), smooth(dd / 420));
     }
     const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), c = new THREE.Color();
     const snowW = new THREE.Color(th.snowLit), snowB = new THREE.Color(th.snowShade), rockA = new THREE.Color(th.rock[0]), rockB = new THREE.Color(th.rock[1]);
     const forest = new THREE.Color(th.pine[1]).lerp(snowB, 0.3), sun = new THREE.Vector3(...th.sunDir).normalize();
     for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
-      const j = i + k * nx, x = xs[i], z = zs[k], h = H[j];
+      const j = i + k * nx, x = WX[j], z = zs[k], h = H[j];
       const i0 = Math.max(0, i - 1), i1 = Math.min(nx - 1, i + 1), k0 = Math.max(0, k - 1), k1 = Math.min(nz - 1, k + 1);
       const gx = (H[i1 + k * nx] - H[i0 + k * nx]) / Math.max(1, xs[i1] - xs[i0]), gz = (H[i + k1 * nx] - H[i + k0 * nx]) / Math.max(1, zs[k1] - zs[k0]);
       const s = Math.hypot(gx, gz), ndl = (-gx * sun.x + sun.y - gz * sun.z) / Math.hypot(gx, 1, gz);
@@ -170,7 +180,7 @@ export class CourseView {
       col[j * 3] = c.r; col[j * 3 + 1] = c.g; col[j * 3 + 2] = c.b;
     }
     // Quads inside the playable grid are skipped: the real terrain covers them.
-    const idx: number[] = [], inX = (i: number) => xs[i] >= T.x0 && xs[i + 1] <= T.x1, inZ = (k: number) => zs[k] >= T.z0 && zs[k + 1] <= zEnd;
+    const idx: number[] = [], inX = (i: number) => xs[i] >= T.lx0 && xs[i + 1] <= T.lx1, inZ = (k: number) => zs[k] >= T.z0 && zs[k + 1] <= zEnd;
     for (let k = 0; k < nz - 1; k++) for (let i = 0; i < nx - 1; i++) {
       if (inX(i) && inZ(k)) continue;
       const a = i + k * nx, b = a + 1, dd = a + nx, e = dd + 1;
@@ -345,7 +355,9 @@ export class CourseView {
   private buildMarkers(): void {
     const d = this.def, T = this.world.terrain, list: [number, number][] = [], black: [number, number][] = [], trail: [number, number][] = [];
     const add = (to: [number, number][], x: number, z: number) => { if (!this.world.near(x, z, 1.5).length) to.push([x, z]); };
-    for (let z = 20; z < d.length - 20; z += 26) {
+    // Close together, so they flick past at speed.
+    for (let z = 20; z < d.length - 20; z += 13) {
+      if (T.tunnelAt(z)?.k) continue;
       const c = T.cx(z), fk = T.forkAt(z);
       if (fk && fk.f > 0.3) {
         // Split run: blue (or the course colour) down the groomed lane, black poles down the chute.
@@ -389,6 +401,92 @@ export class CourseView {
       const sg = textSign(f.chute > 0 ? '◀ CHUTE  ·  COINS ▶' : '◀ COINS  ·  CHUTE ▶', '#1b2440', 7, 1.1, '#ffc23d');
       sg.position.set(x, y + 2.6, z); sg.rotation.y = Math.PI; this.root.add(sg);
       for (const s of [-1, 1]) this.mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.6, 5), toon(0x2b2f4a), x + s * 2.6, y + 1.2, z);
+    }
+  }
+
+  // ---------- Crevasses ----------
+  /** Red-and-white poles along the near rim of every crevasse, and tall blue flags either side of the bridges. */
+  private buildCrevasses(): void {
+    const T = this.world.terrain;
+    const red = toon(0xe8473c), white = toon(0xfffaf3), blue = toon(0x2f6fe4), pole = new THREE.CylinderGeometry(0.09, 0.09, 1.7, 6);
+    const flagG = new THREE.PlaneGeometry(1.1, 0.75), mastG = new THREE.CylinderGeometry(0.07, 0.07, 3.6, 6);
+    for (const f of T.crevasses) {
+      const zr = f.z - f.w / 2 - 0.8;
+      for (let lx = f.lx0; lx <= f.lx1; lx += 2.2) {
+        if ((f.bridges ?? []).some(([b, w]) => Math.abs(lx - b) < w + 0.6)) continue;
+        const x = T.cx(zr) + lx, y = T.heightAt(x, zr), i = Math.round(lx / 2.2);
+        const m = this.mesh(pole, i % 2 ? red : white, x, y + 0.85, zr); m.castShadow = false;
+      }
+      for (const [b, w] of f.bridges ?? []) for (const sd of [-1, 1]) for (const zz of [f.z - f.w / 2 - 1.2, f.z + f.w / 2 + 1.2]) {
+        const x = T.cx(zz) + b + sd * (w + 0.4), y = T.heightAt(x, zz);
+        this.mesh(mastG, white, x, y + 1.8, zz).castShadow = false;
+        const fl = this.mesh(flagG, blue, x + sd * 0.55, y + 3.2, zz); fl.castShadow = false; (fl.material as THREE.Material).side = THREE.DoubleSide;
+      }
+    }
+  }
+
+  // ---------- Caves ----------
+  /**
+   * A thick shell over the run: an inner vault the camera sees from inside, an outer hump of rock or
+   * glacier ice, and portal faces joining them. Ice caves are studded with glowing crystals; rock tunnels
+   * hang lanterns. The terrain already raised sheer walls, so the shell's feet sink into them.
+   */
+  private buildTunnels(): void {
+    const T = this.world.terrain, th = this.def.theme, seed = this.def.seed;
+    for (const f of T.tunnels) {
+      const ice = !!f.ice, N = 16, z0 = f.z0 - 3, z1 = f.z1 + 3, rows = Math.ceil((z1 - z0) / 3) + 1;
+      const P: number[] = [], Cc: number[] = [], idx: number[] = [], c = new THREE.Color();
+      const inA = new THREE.Color(ice ? 0xbff0ff : th.rock[0]), inB = new THREE.Color(ice ? 0x4aa6e8 : th.rock[1]);
+      const outA = new THREE.Color(ice ? 0xdff6ff : th.snowLit), outB = new THREE.Color(ice ? 0x8fcfee : th.rock[0]);
+      const ring = (z: number, outer: boolean): void => {
+        const cx = T.cx(z), cs = Math.max(0.5, T.cosYaw(z)), floor = T.heightAt(cx, z);
+        for (let i = 0; i <= N; i++) {
+          const a = (i / N) * Math.PI, n = fbm(i * 0.7, z * 0.08, 2, seed + (outer ? 11 : 5));
+          const rx = (outer ? f.w + 9 + n * 4 : f.w + 1.2 + n * 0.8), ry = outer ? f.h + 7 + n * 3 : f.h + n * 1.2;
+          const lx = -Math.cos(a) * rx, y = floor - 1.5 + Math.sin(a) * (ry + 1.5);
+          P.push(cx + lx / cs, y, z);
+          const k = 0.5 + 0.5 * Math.sin(z * 0.21 + i * 1.3) * Math.sin(z * 0.05 - i);
+          if (outer) c.copy(outA).lerp(outB, clamp(1 - Math.sin(a) * 1.3 + k * 0.3, 0, 1) * 0.6);
+          else c.copy(inA).lerp(inB, clamp(k * 0.8 + (ice ? Math.sin(a) * 0.3 : 0.2), 0, 1));
+          Cc.push(c.r, c.g, c.b);
+        }
+      };
+      for (let r = 0; r < rows; r++) ring(Math.min(z1, z0 + r * 3), false);
+      for (let r = 0; r < rows; r++) ring(Math.min(z1, z0 + r * 3), true);
+      const W = N + 1, O = rows * W;
+      for (let r = 0; r < rows - 1; r++) for (let i = 0; i < N; i++) {
+        const a = r * W + i, b = a + 1, d = a + W, e = d + 1;
+        idx.push(a, b, d, b, e, d); // inner vault faces in
+        idx.push(O + a, O + d, O + b, O + b, O + d, O + e); // outer hump faces out
+      }
+      for (const r of [0, rows - 1]) for (let i = 0; i < N; i++) {
+        const a = r * W + i, b = a + 1;
+        if (r === 0) idx.push(a, O + a, b, b, O + a, O + b); else idx.push(a, b, O + a, b, O + b, O + a);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(Cc, 3));
+      g.setIndex(idx); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshToonMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide }));
+      m.castShadow = m.receiveShadow = true; m.userData.noMerge = true; this.root.add(m);
+      // Lights inside: glowing crystals in ice, lanterns in rock. Self-lit, so they read in the dark.
+      const rnd = makeRng(seed * 3 + Math.round(f.z0));
+      const glowCols = ice ? [0x7ff3ff, 0x5ec8ff, 0xb08cff, 0x9fffe0] : [0xffc46b];
+      const mats = glowCols.map(col => new THREE.MeshBasicMaterial({ color: col, fog: false }));
+      const gem = new THREE.OctahedronGeometry(1, 0), lamp = new THREE.BoxGeometry(0.5, 0.7, 0.5);
+      for (let z = f.z0 + 4; z < f.z1 - 2; z += ice ? 3.2 : 9) for (const side of [-1, 1]) {
+        if (!ice && rnd() < 0.2) continue;
+        const cx = T.cx(z), cs = Math.max(0.5, T.cosYaw(z)), lx = side * (f.w + 0.4), floor = T.heightAt(cx, z);
+        const y = floor + (ice ? 0.6 + rnd() * (f.h * 0.75) : f.h * 0.55);
+        const n = ice ? 2 + Math.floor(rnd() * 3) : 1;
+        for (let i = 0; i < n; i++) {
+          const gm = this.mesh(ice ? gem : lamp, mats[Math.floor(rnd() * mats.length)], cx + (lx - side * rnd() * 0.4) / cs, y + i * 0.5, z + (rnd() - 0.5) * 1.6);
+          gm.castShadow = false; gm.receiveShadow = false;
+          if (ice) gm.scale.set(0.5 + rnd() * 0.45, 1.2 + rnd() * 1.8, 0.5 + rnd() * 0.45), gm.rotation.set(rnd() - 0.5, rnd() * 3, side * (0.3 + rnd() * 0.5));
+        }
+      }
+      // Portal signs read from the approach.
+      this.buildProp({ kind: 'sign', lx: f.w + 2, z: f.z0 - 14, text: ice ? 'ICE CAVE' : 'TUNNEL', bg: ice ? '#2f6fe4' : '#1b2440', w: 4.5, h: 1.1, ry: 0.3 });
     }
   }
 

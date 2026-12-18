@@ -78,13 +78,30 @@ export class Gfx {
 
   /** Whiteout 0..1: the sky closes in to flat cloud and the light goes flat. Fog is set by the caller. */
   setCloud(k: number, color: THREE.Color): void {
-    const t = this.theme;
     this.skyMat.uniforms.cloudK.value = k;
     (this.skyMat.uniforms.cloud.value as THREE.Color).copy(color);
-    if (!t) return;
-    this.sun.intensity = lerp(t.sunIntensity, t.sunIntensity * 0.35, k);
-    this.hemi.intensity = lerp(t.hemiIntensity, t.hemiIntensity * 1.35, k);
+    this.cloudK = k;
+    this.relight();
   }
+
+  /** Inside a cave 0..1: the sun goes, and the light turns cold blue (ice) or dim and warm (rock). */
+  setCave(k: number, ice: boolean): void {
+    if (Math.abs(k - this.caveK) < 0.002 && ice === this.caveIce) return;
+    this.caveK = k; this.caveIce = ice;
+    this.relight();
+  }
+
+  private cloudK = 0; private caveK = 0; private caveIce = true;
+  private relight(): void {
+    const t = this.theme;
+    if (!t) return;
+    const k = this.cloudK, c = this.caveK;
+    this.sun.intensity = lerp(t.sunIntensity, t.sunIntensity * 0.35, k) * (1 - c * 0.92);
+    this.hemi.intensity = lerp(t.hemiIntensity, t.hemiIntensity * 1.35, k) * lerp(1, this.caveIce ? 0.95 : 0.6, c);
+    this.hemi.color.setHex(t.hemiSky).lerp(this.caveCol.setHex(this.caveIce ? 0x6fc6ff : 0xffb070), c * 0.8);
+    this.hemi.groundColor.setHex(t.hemiGround).lerp(this.caveCol.setHex(this.caveIce ? 0x1d4e9e : 0x5a3a2a), c * 0.8);
+  }
+  private caveCol = new THREE.Color();
 
   applyTheme(t: Theme): void {
     this.theme = t;
@@ -97,6 +114,7 @@ export class Gfx {
     this.scene.background = new THREE.Color(t.skyMid);
     this.hemi.color.setHex(t.hemiSky); this.hemi.groundColor.setHex(t.hemiGround); this.hemi.intensity = t.hemiIntensity;
     this.sun.color.setHex(t.sunColor); this.sun.intensity = t.sunIntensity;
+    this.cloudK = 0; this.caveK = 0;
     // Sun-space axes for texel-snapped shadow following.
     this.sR.crossVectors(this.sunDir, new THREE.Vector3(0, 1, 0)).normalize();
     this.sU.crossVectors(this.sR, this.sunDir).normalize();

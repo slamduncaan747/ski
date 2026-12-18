@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_EVENTS, COURSES, MAX_STARS } from '../src/world/courses';
+import { ALL_EVENTS, COURSES, CUPS, findEvent, MAX_STARS } from '../src/world/courses';
 import { worldFor } from './helpers';
 
 describe('course data', () => {
@@ -8,11 +8,15 @@ describe('course data', () => {
     expect(new Set(ids).size).toBe(ids.length);
     expect(new Set(COURSES.map(c => c.id)).size).toBe(COURSES.length);
     expect(COURSES[0].unlock).toBe(0);
-    for (let i = 1; i < COURSES.length; i++) {
-      expect(COURSES[i].unlock).toBeGreaterThan(COURSES[i - 1].unlock);
+    // Cup courses are open from the start; the other mountains unlock one by one with stars.
+    const inCup = new Set(CUPS.flatMap(c => c.races.map(r => findEvent(r)!.course.id)));
+    for (const id of inCup) expect(COURSES.find(c => c.id === id)!.unlock).toBe(0);
+    const ladder = COURSES.filter(c => !inCup.has(c.id));
+    for (let i = 1; i < ladder.length; i++) {
+      expect(ladder[i].unlock).toBeGreaterThan(ladder[i - 1].unlock);
       // Each course is unlockable with the stars available before it.
-      const before = COURSES.slice(0, i).reduce((n, c) => n + c.events.length * 3, 0);
-      expect(COURSES[i].unlock).toBeLessThanOrEqual(before * 0.7);
+      const before = COURSES.slice(0, COURSES.indexOf(ladder[i])).reduce((n, c) => n + c.events.length * 3, 0);
+      expect(ladder[i].unlock).toBeLessThanOrEqual(before * 0.7);
     }
     expect(MAX_STARS).toBe(ALL_EVENTS.length * 3);
   });

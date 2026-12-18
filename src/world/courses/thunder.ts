@@ -1,22 +1,9 @@
 import { THEMES } from '../themes';
-import type { CourseDef, TerrainFeature } from '../types';
+import type { CourseDef } from '../types';
 import { RIVALS, rival } from './rivals';
+import { autoBerms } from './shape';
 
 const CENTER: [number, number, number][] = [[30, 0.011, 0], [12, 0.024, 1.4]];
-
-/** Banked turns wherever the run bends hard, on the outside of each bend. */
-function berms(z0: number, z1: number, thr: number, h: number): TerrainFeature[] {
-  const out: TerrainFeature[] = [];
-  let start = z0, side = 0;
-  for (let z = z0; z <= z1 + 5; z += 5) {
-    const c = -CENTER.reduce((s, [a, f, p]) => s + a * f * f * Math.sin(z * f + p), 0);
-    const sd = z > z1 ? 0 : Math.abs(c) > thr ? (c > 0 ? -1 : 1) : 0;
-    if (sd === side) continue;
-    if (side && z - start > 30) out.push({ kind: 'berm', z0: start, z1: z, side: side as 1 | -1, h, w: 9 });
-    start = z; side = sd;
-  }
-  return out;
-}
 
 /** Ski-cross: a narrow, twisting track of berms and whoops built for racing, with moving hazards. */
 export const THUNDER: CourseDef = {
@@ -29,9 +16,9 @@ export const THUNDER: CourseDef = {
   theme: THEMES.bluebird,
   length: 1300,
   center: CENTER,
-  slopes: [[-110, 0.04], [10, 0.3], [150, 0.22], [400, 0.27], [650, 0.21], [900, 0.28], [1150, 0.22], [1280, 0.06], [1340, 0.02]],
+  slopes: [[-110, 0.04], [10, 0.33], [150, 0.26], [400, 0.31], [650, 0.24], [900, 0.32], [1150, 0.26], [1280, 0.06], [1340, 0.02]],
   marker: 0xff7a3d,
-  pisteW: 20,
+  pisteW: 16,
   wall: { w: 46, amp: 6, freq: 0.01, h: 0.7 },
   bumps: 0.6,
   zones: [
@@ -43,10 +30,10 @@ export const THUNDER: CourseDef = {
   ],
   features: [
     { kind: 'rollers', z0: 60, z1: 120, spacing: 15, amp: 1.2, halfW: 16 },
-    ...berms(180, 440, 0.0045, 4.2),
+    ...autoBerms(CENTER, 180, 440, 0.0045, 4.2),
     { kind: 'rollers', z0: 470, z1: 530, spacing: 14, amp: 1.5, halfW: 18 },
     { kind: 'fork', z0: 720, z1: 900, split: 15, chuteSplit: 9, chute: 1, ridge: 5, prize: 'gate' },
-    ...berms(1040, 1250, 0.0045, 4.2),
+    ...autoBerms(CENTER, 1040, 1250, 0.0045, 4.2),
     { kind: 'rollers', z0: 1080, z1: 1125, spacing: 15, amp: 1.3, halfW: 18 },
     { kind: 'ice', lx: -4, z: 960, r: 7, rz: 22 },
     { kind: 'pad', lx: 0, z: 1375, r: 22, edge: 16 },
@@ -105,11 +92,11 @@ export const THUNDER: CourseDef = {
       blurb: 'Ski-cross with power-ups: berms, whoops, boulders and five rivals with a grudge.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.87), risk: 0.2 },
-        { ...rival(RIVALS.juno, 0.9), risk: 1 },
-        { ...rival(RIVALS.mika, 0.91), risk: 0 },
-        { ...rival(RIVALS.bram, 0.93), risk: 0.9 },
-        { ...rival(RIVALS.sasha, 0.95), risk: 0.6 },
+        { ...rival(RIVALS.pip, 0.66, 'rental'), risk: 0.2 },
+        { ...rival(RIVALS.juno, 0.74, 'carver'), risk: 1 },
+        { ...rival(RIVALS.mika, 0.8, 'twin'), risk: 0 },
+        { ...rival(RIVALS.bram, 0.86, 'carver'), risk: 0.9 },
+        { ...rival(RIVALS.sasha, 0.9, 'carver'), risk: 0.6 },
       ],
       boxes: [110, 300, 520, 690, 960, 1150],
     },
@@ -117,7 +104,7 @@ export const THUNDER: CourseDef = {
       id: 'cross-rivals', kind: 'rivals', name: 'Cross Heat',
       blurb: 'Four racers, elbow to elbow through the berms. First to the bottom wins.',
       stars: [3, 2, 1],
-      rivals: [rival(RIVALS.juno, 0.94), rival(RIVALS.mika, 0.96), rival(RIVALS.bram, 0.98), rival(RIVALS.sasha, 0.99)],
+      rivals: [rival(RIVALS.juno, 0.8, 'carver'), rival(RIVALS.mika, 0.86, 'twin'), rival(RIVALS.bram, 0.9, 'carver'), rival(RIVALS.sasha, 0.94, 'carver')],
     },
     {
       id: 'cross-race', kind: 'race', name: 'Thunder Time Trial',

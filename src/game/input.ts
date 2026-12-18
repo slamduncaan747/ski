@@ -1,4 +1,5 @@
 import { clamp } from '../core/math';
+import { EdgeHold } from '../sim/control';
 import type { SkierInput } from '../sim/skier';
 import { HoldControls, type HoldMark } from './hold';
 
@@ -8,7 +9,8 @@ export type Action = 'pause' | 'restart' | 'reset' | 'confirm' | 'back' | 'cam' 
 
 /**
  * Keyboard, gamepad and touch merged into one SkierInput, plus edge-triggered menu actions.
- * Digital steering is eased into an analog value by the skier sim itself.
+ * Digital steering (keys, d-pad, touch holds) goes through the same edge ramp as the AI rivals' thumbs:
+ * a tap is a gentle line change, a hold carves deeper. Only an analog stick steers directly.
  * Touch has two schemes: "hold" (hold a screen side to carve, both to tuck, lift both to jump; see
  * hold.ts) and "buttons" (drag to steer plus on-screen buttons).
  */
@@ -29,6 +31,7 @@ export class Input {
   private touchId: number | null = null;
   private touchX0 = 0;
   private touchBtns = new Set<string>();
+  private keyEdge = new EdgeHold();
   lastDevice: 'keys' | 'pad' | 'touch' = matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'keys';
   onAny: (() => void) | null = null;
 
@@ -89,14 +92,15 @@ export class Input {
 
   /** Poll keyboard, gamepad and touch into `state`. Call once per frame. */
   poll(): SkierInput {
-    const k = this.keys, S = this.state;
-    let steer = (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) - (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0);
+    const k = this.keys, S = this.state, now = performance.now() / 1000;
+    let keySide = (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) - (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0);
     let up = k.has('KeyW') || k.has('ArrowUp'), down = k.has('KeyS') || k.has('ArrowDown');
     let jump = k.has('Space'), grab = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyJ') || k.has('KeyK');
-    if (this.touchId !== null && Math.abs(this.touchSteer) > 0.08) steer = -this.touchSteer;
+    let steer = 0, analog = false;
+    if (this.touchId !== null && Math.abs(this.touchSteer) > 0.08) { steer = -this.touchSteer; analog = true; }
     let drop = false;
     if (this.scheme === 'hold') {
-      const H = this.hold.sample(performance.now() / 1000, this.airborne);
+      const H = this.hold.sample(now, this.airborne);
       if (H.steer) steer = H.steer;
       up ||= H.up; down ||= H.down; jump ||= H.jump; grab ||= H.grab; drop = H.drop;
       if (H.item) this.actions.push('item');
@@ -115,8 +119,8 @@ export class Input {
       const dz = (v: number) => (Math.abs(v) < 0.18 ? 0 : (v - Math.sign(v) * 0.18) / 0.82);
       const any = gp.buttons.some(b => b.pressed) || Math.abs(ax) > 0.3 || Math.abs(ay) > 0.3;
       if (any) { this.lastDevice = 'pad'; this.onAny?.(); }
-      if (dz(ax) !== 0) steer = -dz(ax);
-      if (btn(14)) steer = 1; if (btn(15)) steer = -1;
+      if (dz(ax) !== 0) { steer = -dz(ax); analog = true; }
+      if (btn(14)) keySide = 1; if (btn(15)) keySide = -1;
       if (ay < -0.5 || btn(12) || btn(7)) up = true;
       if (ay > 0.5 || btn(13) || btn(6)) down = true;
       if (btn(0)) jump = true;
@@ -128,6 +132,9 @@ export class Input {
       this.padPrev = gp.buttons.map(b => b.pressed);
       break;
     }
+    // Keys and the d-pad ramp up like a held thumb; in the air they spin at full rate straight away.
+    const keySteer = this.keyEdge.update(keySide, now);
+    if (keySide && !analog && !steer) steer = this.airborne ? keySide : keySteer;
     S.steer = steer; S.up = up; S.down = down; S.jump = jump; S.grab = grab; S.drop = drop || !!S.drop && !jump;
     return S;
   }

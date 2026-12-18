@@ -18,6 +18,7 @@ export class Coach {
   grinds = 0;
   braked = false;
   bestCombo = 0;
+  turbos = 0;
   finished = false;
   device: CoachDevice = 'keys';
   private i = 0;
@@ -27,17 +28,23 @@ export class Coach {
   private steps: Step[] = [
     {
       text: {
-        keys: 'Steer with <kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd>. Link turns in a <b>steady rhythm</b> to pump speed!',
-        pad: 'Steer with the <b>left stick</b>. Link turns in a <b>steady rhythm</b> to pump speed!',
-        hold: '<b>Hold</b> the left or right side of the screen to <b>carve</b> that way; hold longer to carve deeper. Let go and you run <b>straight</b>. Switch sides in a <b>steady rhythm</b> to pump speed!',
-        buttons: '<b>Drag</b> anywhere to steer. Link turns in a <b>steady rhythm</b> to pump speed!',
+        keys: '<kbd>A</kbd> <kbd>D</kbd> or <kbd>←</kbd> <kbd>→</kbd> <b>turn</b> your skis. Let go and you hold your line, so <b>ski every corner</b>!',
+        pad: 'The <b>left stick</b> turns your skis. Let go and you hold your line, so <b>ski every corner</b>!',
+        hold: '<b>Hold</b> the left or right side of the screen to <b>turn</b> that way; hold longer to turn harder. Let go and you hold your line, so <b>ski every corner</b>!',
+        buttons: '<b>Drag</b> anywhere to turn. Let go and you hold your line, so <b>ski every corner</b>!',
       },
-      until: c => c.carves >= 3 || c.z > 130,
+      until: c => c.carves >= 2 || c.z > 110,
     },
     {
       text: {
-        keys: 'Hold <kbd>W</kbd> to <b>tuck</b> for speed. Tap it to skate on the flats.',
-        pad: 'Hold <b>RT</b> to <b>tuck</b> for speed.',
+        ...all('Hold a <b>deep turn</b> round a corner: sparks go <b style="color:#5ec8ff">blue</b>, then <b style="color:#ffa23a">orange</b>. Straighten up to fire a <b>TURBO</b>!'),
+      },
+      until: c => c.turbos > 0 || c.z > 170,
+    },
+    {
+      text: {
+        keys: 'Run straight and you <b>tuck</b> for speed. <kbd>W</kbd> holds the tuck through gentle turns.',
+        pad: 'Run straight and you <b>tuck</b> for speed. <b>RT</b> holds the tuck through gentle turns.',
         hold: '<b>Let go</b> of the screen to <b>tuck</b>: straight down the fall line, full speed.',
         buttons: 'Hold <b>TUCK</b> for speed.',
       },
@@ -80,8 +87,8 @@ export class Coach {
     },
     {
       text: {
-        ...all('Rhythm turns, <b>close calls</b> past trees and clean landings fill <b>FLOW</b>. When it is full you fly!'),
-        hold: 'Hold both a beat to load a jump; a quick side switch never jumps. Close calls and rhythm turns fill <b>FLOW</b>!',
+        ...all('Rollers: hold <b>JUMP</b> over the top, let go on the <b>way down</b> to <b>PUMP</b> for speed. Turbos, <b>close calls</b> and clean landings fill <b>FLOW</b>!'),
+        hold: 'Rollers: hold <b>both sides</b> over the top, let go on the <b>way down</b> to <b>PUMP</b> for speed. Turbos and close calls fill <b>FLOW</b>!',
       },
       until: c => c.z > 660, after: 2,
     },
@@ -109,6 +116,7 @@ export class Coach {
   onEvent(e: SimEvent, tucking: boolean): void {
     void tucking;
     if (e.t === 'carve') this.carves++;
+    else if (e.t === 'turbo') this.turbos++;
     else if (e.t === 'takeoff' && e.ramp) this.rampTakeoffs++;
     else if (e.t === 'land') { this.landed++; if (e.trick) this.tricks++; }
     else if (e.t === 'grindEnd') { this.grinds++; this.tricks++; }

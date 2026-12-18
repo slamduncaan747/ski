@@ -27,7 +27,7 @@ import type { CoachDevice } from './tutorial';
 const STEP = 1 / 60;
 type Mode = 'boot' | 'menu' | 'play' | 'paused' | 'results';
 interface Snap { x: number; y: number; z: number; heading: number; airSpin: number; airPitch: number; lean: number }
-interface Actor { rig: SkierRig | YetiRig; tag: THREE.Sprite | null; grab: number; spray: number }
+interface Actor { rig: SkierRig | YetiRig; tag: THREE.Sprite | null; grab: number; spray: number; spark: number }
 interface Attract { skier: Skier; bot: Bot; actor: Actor; prev: Snap; frozen: boolean; slowT: number }
 
 const snapOf = (s: Skier): Snap => ({ x: s.x, y: s.y, z: s.z, heading: s.heading, airSpin: s.airSpin, airPitch: s.airPitch, lean: s.lean });
@@ -267,7 +267,7 @@ export class App implements MenuHost, EditorHost {
     this.gfx.scene.add(rig.root, rig.shadow);
     let sprite: THREE.Sprite | null = null;
     if (tag) { sprite = nameTag(tag.name, hex(tag.color === 0xf6f8ff ? 0x7fb3e6 : tag.color)); this.gfx.scene.add(sprite); }
-    return { rig, tag: sprite, grab: 0, spray: 0 };
+    return { rig, tag: sprite, grab: 0, spray: 0, spark: 0 };
   }
 
   private dropActor(a: Actor): void {
@@ -530,6 +530,17 @@ export class App implements MenuHost, EditorHost {
           else this.puffs.emit(P.x - fx * 0.5, P.y - 0.1, P.z - fz * 0.5, s.vx * 0.3 + lx * side * out, 1.2 + s.sprayK * 2.4, s.vz * 0.3 + lz * side * out, 1, 0.45 + s.sprayK * 0.45, col, 0.45, 8);
         }
       } else act.spray = 0;
+      // Carve charge sparks off the inside edge: blue once a turbo is charged, orange when it's a big one.
+      if (s.charge > 0 && s.grounded) {
+        act.spark += (mine ? 70 : 35) * dt;
+        const col = s.charge === 2 ? 0xffa23a : 0x5ec8ff, side = Math.sign(s.steer) || 1;
+        const lx = Math.cos(s.heading), lz = -Math.sin(s.heading), fx = Math.sin(s.heading), fz = Math.cos(s.heading);
+        while (act.spark >= 1) {
+          act.spark--;
+          const r = Math.random() - 0.5, back = 0.6 + Math.random() * 0.5;
+          this.puffs.emit(P.x - fx * back + lx * side * 0.25, P.y - 0.05, P.z - fz * back + lz * side * 0.25, s.vx * 0.55 + lx * side * (1 + r * 2), 1.4 + Math.random() * 2.2, s.vz * 0.55 + lz * side * (1 + r * 2), 1, 0.16 + Math.random() * 0.1, col, 0.28, 14);
+        }
+      } else act.spark = 0;
     }
     return P;
   }
@@ -573,6 +584,8 @@ export class App implements MenuHost, EditorHost {
     this.powerView?.update(this.t, dt, run.racers.map(r => r.skier), this.drawn, this.puffs);
     if (this.avalanche && dt > 0) this.avalanche.update(run.avalancheZ, this.t, this.puffs, run.avalancheLive);
     this.applyAtmos(run.whiteout, run.zoneDef?.snow ?? 0);
+    const cave = this.world?.terrain.tunnelAt(this.gfx.camera.position.z);
+    this.gfx.setCave(cave?.k ?? 0, cave?.f.ice ?? true);
     this.hud.update(run, dt, { split, ghostZ });
     if (this.mode === 'play') {
       const lead = p.z - run.avalancheZ;
@@ -703,6 +716,8 @@ export class App implements MenuHost, EditorHost {
       case 'box': for (const c of [0xff6b5a, 0xffc23d, 0x3fd68a, 0x2f6fe4, 0x7b6cff]) burst(4, c, 4, 0.45, 0.6, -2, 2); break;
       case 'poof': burst(10, 0xffffff, 3, 0.6, 0.5, 5); break;
       case 'boost': burst(14, 0x5fe8ff, 4, 0.5, 0.5, -1, 1); this.cam.punch(3); break;
+      case 'turbo1': burst(12, 0x5fb8ff, 4, 0.35, 0.4, -1, 1); this.cam.punch(1.5); break;
+      case 'turbo2': burst(18, 0xffa13d, 5, 0.4, 0.5, -1, 1); this.cam.punch(3); break;
     }
   }
 

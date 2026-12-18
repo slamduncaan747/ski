@@ -4,6 +4,7 @@ import type {
   BoostDef, CourseDef, EventDef, EventKind, GapDef, KickerDef, MoverDef, PickupSpec, PropDef, RailDef, RivalDef, TerrainFeature, Theme, ZoneDef,
 } from '../world/types';
 import { RIVALS, rival } from '../world/courses/rivals';
+import { SKIS } from './gear';
 
 /**
  * The level registry: the built-in mountains (with any admin edits layered on top) plus custom levels
@@ -139,8 +140,8 @@ export function starter(id: string): CourseDef {
 /** Default rival line-ups for new events. */
 export function defaultRivals(kind: 'rivals' | 'power'): RivalDef[] {
   return kind === 'power'
-    ? [{ ...rival(RIVALS.pip, 0.86), risk: 0.2 }, { ...rival(RIVALS.juno, 0.89), risk: 1 }, { ...rival(RIVALS.mika, 0.9), risk: 0 }, { ...rival(RIVALS.bram, 0.92), risk: 0.8 }, { ...rival(RIVALS.sasha, 0.94), risk: 0.5 }]
-    : [rival(RIVALS.juno, 0.93), rival(RIVALS.mika, 0.95), rival(RIVALS.bram, 0.97)];
+    ? [{ ...RIVALS.pip, risk: 0.2 }, { ...RIVALS.juno, risk: 1 }, { ...RIVALS.mika, risk: 0 }, { ...RIVALS.bram, risk: 0.8 }, { ...RIVALS.sasha, risk: 0.5 }]
+    : [rival(RIVALS.juno), rival(RIVALS.mika), rival(RIVALS.bram)];
 }
 
 export const EVENT_NAMES: Partial<Record<EventKind, [string, string]>> = {
@@ -256,7 +257,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
   };
   const rivalDef = (x: unknown): RivalDef | null => isObj(x) ? {
     name: str(x.name, 'Rival', 16), jacket: num(x.jacket, 0xe8473c, 0, 0xffffff), hat: str(x.hat, 'bobble', 16), skill: num(x.skill, 0.9, 0, 1),
-    pace: num(x.pace, 0.95, 0.5, 1.3), line: num(x.line, 0, -1, 1), yeti: x.yeti === true ? true : undefined, risk: optNum(x.risk, 0, 1),
+    ski: typeof x.ski === 'string' && SKIS.some(k => k.id === x.ski) ? x.ski : 'rental', line: num(x.line, 0, -1, 1), yeti: x.yeti === true ? true : undefined, risk: optNum(x.risk, 0, 1),
   } : null;
   const kinds: EventKind[] = ['tutorial', 'race', 'rivals', 'slalom', 'trick', 'collect', 'avalanche', 'power'];
   const event = (x: unknown, i: number): EventDef | null => {

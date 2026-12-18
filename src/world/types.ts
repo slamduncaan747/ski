@@ -57,7 +57,22 @@ export type TerrainFeature =
    */
   | { kind: 'fork'; z0: number; z1: number; split: number; chute: 1 | -1; chuteSplit?: number; ridge?: number; laneW?: number; chuteW?: number; prize?: 'gate' | 'chest' }
   /** A banked turn: the snow rises `h` metres up the `side` edge of the piste (+1 = +x) between z0 and z1. */
-  | { kind: 'berm'; z0: number; z1: number; side: 1 | -1; h: number; w?: number };
+  | { kind: 'berm'; z0: number; z1: number; side: 1 | -1; h: number; w?: number }
+  /**
+   * Ice luge: the whole run sinks into a glassy U-shaped chute `w` metres either side of the line and `d` deep,
+   * that follows every corner. Steep walls you can ride high on; no way out until it ends.
+   */
+  | { kind: 'luge'; z0: number; z1: number; w: number; d: number }
+  /**
+   * A crevasse across the run at z: a slot `w` metres long (downhill) and `d` deep between lx0 and lx1.
+   * Clear it with speed, or take a snow bridge ([lx, half-width]); fall in and you climb out at the bottom.
+   */
+  | { kind: 'crevasse'; z: number; w: number; d: number; lx0: number; lx1: number; bridges?: [number, number][] }
+  /**
+   * A cave the run dives through between z0 and z1: sheer walls `w` metres either side of the line and a
+   * roof `h` metres up. Ice caves glow blue; rock tunnels are lit by lanterns.
+   */
+  | { kind: 'tunnel'; z0: number; z1: number; w: number; h: number; ice?: boolean };
 
 export interface KickerDef { lx: number; z: number; h: number; hw?: number; len?: number }
 export interface RailDef { lx: number; z: number; len: number; h: number; kind: 'rail' | 'box' | 'log' }
@@ -104,10 +119,10 @@ export interface RivalDef {
   name: string;
   jacket: number;
   hat: string;
-  /** 0..1, how close to a perfect line/tuck. */
+  /** 0..1: line precision and reaction time (how quickly their thumbs respond). */
   skill: number;
-  /** Top-speed multiplier. */
-  pace: number;
+  /** The shop skis they race on (a SKIS id; default rentals). Same skis, same speed as yours. */
+  ski?: string;
   /** Lateral line preference. */
   line: number;
   yeti?: boolean;
@@ -166,6 +181,8 @@ export interface CourseDef {
   length: number;
   /** Centreline: x = sum(a * sin(z * f + p)). */
   center: [number, number, number][];
+  /** Hand-drawn centreline control points [z, x], added to `center`: real corners, chicanes, S-bends. */
+  path?: [number, number][];
   /** Gradient profile: [z, drop per metre]; smoothly blended. */
   slopes: [number, number][];
   /** Piste marker pole colour (blue / red / black run grading). */

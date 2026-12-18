@@ -232,13 +232,15 @@ export class World {
       this.addObstacle(x, z, s * 0.85, 'rock');
     };
     const step = 3.4;
-    for (let z = -70; z < d.length + 200; z += step) for (let x = T.x0 + 8; x < T.x1 - 8; x += step) {
-      const jx = x + (rnd() - 0.5) * 3, jz = z + (rnd() - 0.5) * 3;
+    for (let z = -70; z < d.length + 200; z += step) for (let lx0 = T.lx0 + 8; lx0 < T.lx1 - 8; lx0 += step) {
+      const jx = T.cx(z) + lx0 + (rnd() - 0.5) * 3, jz = z + (rnd() - 0.5) * 3;
       const lx = jx - T.cx(jz), alx = Math.abs(lx), pd = T.pisteDist(jx, jz), inPiste = pd < 1.5;
       const r1 = rnd(), r2 = rnd(), r3 = rnd();
       const fk = T.forkAt(jz), chute = !!fk && Math.abs(lx - fk.chute) < fk.chuteW + 1.5;
       if (inPiste && (glade <= 0 || jz < 40 || jz > d.length - 60 || chute || fk)) continue;
       if (this.cleared(jx, jz)) continue;
+      const tun = T.tunnelAt(jz);
+      if (tun && alx < tun.f.w + 30) continue; // the cave's rock roof covers it
       const s = T.slopeAt(jx, jz);
       if (s > 0.95) continue;
       const alt = 0.25 + 0.75 * smooth((jz - startZ) / 160);
@@ -246,7 +248,9 @@ export class World {
       let p = alt * d.trees.density * (this.zoneAt(jz)?.trees ?? 1) * (patch > -0.3 ? 0.32 : 0.07);
       if (inPiste) p = glade * 0.05 * (alx < 5 ? 0.3 : 1) * Math.min(1, this.zoneAt(jz)?.trees ?? 1);
       else if (fk && fk.ridgeW > 0 && Math.abs(lx - fk.ridge) < fk.ridgeW) p = 0.4 * fk.f; // the ridge between the lanes is thick forest
-      else if (pd < 8) p *= 0.55;
+      // A clear margin right at the edge, then a dense wall of pines: the run reads as a corridor that streams past.
+      else if (pd < 3.5) p *= 0.25;
+      else if (pd < 11) p = Math.max(p, 0.22 * alt * Math.min(1.2, d.trees.density) * (this.zoneAt(jz)?.trees ?? 1));
       if (alx > T.wallW(jz) + 50) p *= 0.4;
       if (r1 < p) tree(jx, jz, 0.75 + r2 * 0.65, r3 < 0.03);
       else if (!inPiste && r2 < 0.005 + (1 - alt) * 0.012) rock(jx, jz, 1 + r3 * 2);

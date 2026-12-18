@@ -1,6 +1,9 @@
 import { THEMES } from '../themes';
 import type { CourseDef } from '../types';
 import { RIVALS, rival } from './rivals';
+import { autoBerms } from './shape';
+
+const CENTER: [number, number, number][] = [[34, 0.0042, 0.5], [12, 0.012, 1.8], [4, 0.031, 0.7]];
 
 /**
  * The flagship: 2.4 km and 900 m of vertical from a wind-scoured summit ridge to the village.
@@ -17,7 +20,7 @@ export const SUMMIT: CourseDef = {
   theme: THEMES.alpine,
   alt: 3240,
   length: 2400,
-  center: [[34, 0.0042, 0.5], [12, 0.012, 1.8], [4, 0.031, 0.7]],
+  center: CENTER,
   slopes: [
     [-110, 0.05], [10, 0.3], [90, 0.42], [190, 0.24], [290, 0.52], [420, 0.36], [480, 0.24], [560, 0.3],
     [640, 0.52], [720, 0.38], [860, 0.44], [975, 0.26], [1060, 0.46], [1220, 0.36], [1340, 0.32],
@@ -25,7 +28,7 @@ export const SUMMIT: CourseDef = {
     [2060, 0.42], [2120, 0.22], [2250, 0.17], [2330, 0.12], [2390, 0.05], [2460, 0.02],
   ],
   marker: 0x1b2440,
-  pisteW: 26,
+  pisteW: 19,
   wall: { w: 74, amp: 14, freq: 0.008, h: 0.45 },
   bumps: 1.6,
   zones: [
@@ -37,6 +40,7 @@ export const SUMMIT: CourseDef = {
   ],
   features: [
     // Wind-scoured ice on the exposed ridge.
+    ...autoBerms(CENTER, 40, 2300, 0.0032, 3, [[690, 965], [1085, 1335], [1765, 1985], [560, 640]]),
     { kind: 'ice', lx: -10, z: 150, r: 10, rz: 34 },
     { kind: 'ice', lx: 12, z: 370, r: 9, rz: 30 },
     { kind: 'ice', lx: -2, z: 505, r: 15, rz: 26 },
@@ -49,14 +53,14 @@ export const SUMMIT: CourseDef = {
     { kind: 'ice', lx: 8, z: 1580, r: 9, rz: 26 },
     // The avalanche gully: take the chute and you gain on it, if you can hold the line.
     { kind: 'fork', z0: 1765, z1: 1985, split: 20, chute: 1, ridge: 5 },
-    { kind: 'mound', lx: -18, z: 2160, r: 5, h: 1.8, rz: 8 },
+    { kind: 'mound', lx: -14, z: 2160, r: 5, h: 1.8, rz: 8 },
     { kind: 'pad', lx: 0, z: 2465, r: 28, edge: 18 },
   ],
   kickers: [
     { lx: 0, z: 232, h: 2.6, hw: 4 },
-    { lx: 0, z: 1032, h: 2.4 },
-    { lx: 0, z: 2032, h: 3.2, hw: 4.4 },
-    { lx: 14, z: 2200, h: 1.8 },
+    { lx: 0, z: 985, h: 2.4 },
+    { lx: -8, z: 2032, h: 3.2, hw: 4.4 },
+    { lx: 8, z: 2200, h: 1.8 },
   ],
   rails: [
     { lx: -14, z: 2175, len: 16, h: 0.5, kind: 'box' },
@@ -96,16 +100,16 @@ export const SUMMIT: CourseDef = {
   gaps: [
     { id: 'summit-sky', name: 'SKY KICKER', pts: 600, kind: 'air', minAir: 1.2, from: { z0: 222, z1: 238, lx0: -6, lx1: 6 }, to: { z0: 240, z1: 340, lx0: -60, lx1: 60 } },
     { id: 'summit-cornice', name: 'CORNICE DROP', pts: 1200, kind: 'air', from: { z0: 585, z1: 612, lx0: -24, lx1: 22 }, to: { z0: 618, z1: 720, lx0: -70, lx1: 70 } },
-    { id: 'summit-escape', name: 'ESCAPE HATCH', pts: 900, kind: 'air', minAir: 1.6, from: { z0: 2022, z1: 2040, lx0: -6, lx1: 6 }, to: { z0: 2040, z1: 2140, lx0: -60, lx1: 60 } },
+    { id: 'summit-escape', name: 'ESCAPE HATCH', pts: 900, kind: 'air', minAir: 1.6, from: { z0: 2022, z1: 2040, lx0: -14, lx1: -2 }, to: { z0: 2040, z1: 2140, lx0: -60, lx1: 60 } },
   ],
   flakes: [
     { kind: 'line', lx0: -10, z0: 125, lx1: -10, z1: 175, n: 5 },
     { kind: 'arc', lx: 0, z0: 236, z1: 280, n: 6, peak: 6, base: 'lip' },
     { kind: 'line', lx0: 38, z0: 400, lx1: 42, z1: 470, n: 5 },
     { kind: 'arc', lx: -4, z0: 600, z1: 650, n: 5, peak: 2, base: 'ground' },
-    { kind: 'arc', lx: 0, z0: 1036, z1: 1074, n: 5, peak: 5, base: 'lip' },
+    { kind: 'arc', lx: 0, z0: 989, z1: 1027, n: 5, peak: 5, base: 'lip' },
     { kind: 'line', lx0: 0, z0: 1420, lx1: 0, z1: 1500, n: 5, h: 2.4 },
-    { kind: 'arc', lx: 0, z0: 2036, z1: 2086, n: 6, peak: 7, base: 'lip' },
+    { kind: 'arc', lx: -8, z0: 2036, z1: 2086, n: 6, peak: 7, base: 'lip' },
     { kind: 'rails' },
   ],
   secret: { lx: -58, z: 1240 },
@@ -120,10 +124,10 @@ export const SUMMIT: CourseDef = {
       blurb: 'Four racers, three forks, one avalanche. Some of them take the chutes.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.92), risk: 0 },
-        { ...rival(RIVALS.juno, 0.95), risk: 1 },
-        { ...rival(RIVALS.mika, 0.97), risk: 0.2 },
-        { ...rival(RIVALS.bram, 0.99), risk: 0.8 },
+        { ...rival(RIVALS.pip, 0.62, 'rental'), risk: 0 },
+        { ...rival(RIVALS.juno, 0.72, 'rental'), risk: 1 },
+        { ...rival(RIVALS.mika, 0.8, 'rental'), risk: 0.2 },
+        { ...rival(RIVALS.bram, 0.86, 'carver'), risk: 0.8 },
       ],
     },
     {
@@ -131,11 +135,11 @@ export const SUMMIT: CourseDef = {
       blurb: 'Five rivals, a mountain of ? boxes and no rules. Snowball the leader, slick the chasers, rocket home.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.9), risk: 0.3 },
-        { ...rival(RIVALS.juno, 0.93), risk: 1 },
-        { ...rival(RIVALS.mika, 0.94), risk: 0 },
-        { ...rival(RIVALS.bram, 0.96), risk: 0.8 },
-        { ...rival(RIVALS.sasha, 0.97), risk: 0.5 },
+        { ...rival(RIVALS.pip, 0.6, 'rental'), risk: 0.3 },
+        { ...rival(RIVALS.juno, 0.7, 'rental'), risk: 1 },
+        { ...rival(RIVALS.mika, 0.76, 'rental'), risk: 0 },
+        { ...rival(RIVALS.bram, 0.84, 'carver'), risk: 0.8 },
+        { ...rival(RIVALS.sasha, 0.88, 'carver'), risk: 0.5 },
       ],
     },
     {

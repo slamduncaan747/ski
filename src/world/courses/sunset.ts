@@ -12,15 +12,15 @@ export const SUNSET: CourseDef = {
   theme: THEMES.sunset,
   length: 1100,
   center: [[14, 0.006, 0.5], [6, 0.02, 2]],
-  slopes: [[-110, 0.04], [10, 0.2], [200, 0.23], [430, 0.12], [610, 0.2], [800, 0.25], [1050, 0.08], [1120, 0.02]],
+  slopes: [[-110, 0.04], [10, 0.24], [200, 0.27], [430, 0.16], [610, 0.24], [800, 0.3], [1050, 0.08], [1120, 0.02]],
   marker: 0xff7a3d,
-  pisteW: 36,
+  pisteW: 28,
   wall: { w: 92, amp: 10, freq: 0.008 },
   bumps: 0.8,
   features: [
     { kind: 'gully', lx: -16, z0: 620, z1: 790, w: 11, d: 6 },
     { kind: 'cliff', z: 900, lx0: 6, lx1: 34, drop: 4, run: 40 },
-    { kind: 'mound', lx: 26, z: 640, r: 5, h: 2.4, rz: 10 },
+    { kind: 'mound', lx: 22, z: 640, r: 5, h: 2.4, rz: 10 },
     { kind: 'pad', lx: 0, z: 1170, r: 24, edge: 16 },
   ],
   kickers: [
@@ -99,7 +99,7 @@ export const SUNSET: CourseDef = {
       id: 'park-rivals', kind: 'rivals', name: 'Golden Hour Dash',
       blurb: 'Race the park crew through the features. Tricks charge your Flow boost!',
       stars: [3, 2, 1],
-      rivals: [rival(RIVALS.juno, 0.94), rival(RIVALS.mika, 0.97), rival(RIVALS.bram, 0.99)],
+      rivals: [rival(RIVALS.juno, 0.84, 'carver'), rival(RIVALS.mika, 0.88, 'twin'), rival(RIVALS.bram, 0.92, 'carver')],
     },
   ],
 };

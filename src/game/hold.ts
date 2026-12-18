@@ -1,10 +1,10 @@
-import { clamp } from '../core/math';
+import { EDGE, edgeAt } from '../sim/control';
 
 /**
  * Touch scheme "hold": the screen is split down the middle, and every input is a hold.
  *
  *  On the snow
- *  - Hands off: the skis run straight down the fall line in a tuck. Letting go is always safe and fast.
+ *  - Hands off: the skis run straight down the fall line and the skier tucks. Letting go is always fast.
  *  - Hold one side: carve that way. The longer you hold, the further across the hill you carve; let go and
  *    the skis swing back to straight.
  *  - Hold both (a beat, so a quick side switch doesn't count): crouch and load a jump. Lift either thumb
@@ -23,10 +23,10 @@ import { clamp } from '../core/math';
 export const HOLD = {
   /** Both thumbs down this long arms a jump; a shorter overlap is just switching sides. */
   armTime: 0.15,
-  /** Seconds of holding to reach the full carve angle. */
-  edgeRamp: 0.45,
+  /** Seconds of holding to reach the full carve angle (shared with keys and the AI's thumbs). */
+  edgeRamp: EDGE.ramp,
   /** Carve depth (0..1) the instant a side goes down: a tap is a gentle line change. */
-  edgeStart: 0.4,
+  edgeStart: EDGE.start,
   /** Vertical drag (px) that counts as a brake. */
   dragY: 34,
   /** Air time, with no finger down, before the skier grabs by themself. */
@@ -118,7 +118,7 @@ export class HoldControls {
     const o = left ?? right;
     if (!o) { out.up = true; return out; } // hands off: straight and tucked
     const age = t - o.t0;
-    out.steer = o.side * clamp(HOLD.edgeStart + (age / HOLD.edgeRamp) * (1 - HOLD.edgeStart), HOLD.edgeStart, 1);
+    out.steer = o.side * edgeAt(age);
     if (drag) out.down = true;
     return out;
   }

@@ -1,6 +1,9 @@
 import { THEMES } from '../themes';
 import type { CourseDef } from '../types';
 import { RIVALS, rival } from './rivals';
+import { autoBerms } from './shape';
+
+const CENTER: [number, number, number][] = [[18, 0.006, 0], [7, 0.017, 1], [6, 0.026, 0.3]];
 
 /** Course 1: wide, gentle, friendly. Teaches every mechanic. */
 export const BUNNY: CourseDef = {
@@ -11,16 +14,18 @@ export const BUNNY: CourseDef = {
   seed: 11,
   theme: THEMES.morning,
   length: 900,
-  center: [[18, 0.006, 0], [7, 0.017, 1]],
-  slopes: [[-110, 0.04], [10, 0.15], [150, 0.21], [320, 0.13], [450, 0.22], [620, 0.16], [760, 0.21], [880, 0.06], [950, 0.02]],
+  center: CENTER,
+  slopes: [[-110, 0.04], [10, 0.22], [150, 0.27], [320, 0.17], [450, 0.28], [620, 0.2], [760, 0.27], [880, 0.06], [950, 0.02]],
   marker: 0x2f6fe4,
-  pisteW: 30,
+  pisteW: 22,
   wall: { w: 86, amp: 12, freq: 0.008 },
   bumps: 1.1,
   features: [
+    ...autoBerms(CENTER, 60, 860, 0.0034, 2.6),
+    { kind: 'rollers', z0: 110, z1: 165, spacing: 16, amp: 0.8, halfW: 18 },
     { kind: 'rollers', z0: 520, z1: 590, spacing: 18, amp: 1.1, halfW: 20 },
-    { kind: 'mound', lx: -22, z: 380, r: 6, h: 1.8 },
-    { kind: 'mound', lx: 24, z: 760, r: 7, h: 1.6 },
+    { kind: 'mound', lx: -17, z: 380, r: 6, h: 1.8 },
+    { kind: 'mound', lx: 18, z: 760, r: 7, h: 1.6 },
     { kind: 'pad', lx: 0, z: 975, r: 22, edge: 16 },
   ],
   kickers: [
@@ -69,7 +74,7 @@ export const BUNNY: CourseDef = {
       id: 'bunny-slalom', kind: 'slalom', name: 'Flag Dance',
       blurb: 'Weave between the flags. Every missed gate costs 3 seconds.',
       stars: [62, 55, 50],
-      slalom: { z0: 110, z1: 840, spacing: 30, amp: 7, width: 8, penalty: 3 },
+      slalom: { z0: 110, z1: 840, spacing: 36, amp: 4.5, width: 9, penalty: 3 },
     },
     {
       id: 'bunny-collect', kind: 'collect', name: 'Snowflake Sweep',
@@ -92,7 +97,7 @@ export const BUNNY: CourseDef = {
       id: 'bunny-power', kind: 'power', name: 'Bunny Brawl',
       blurb: 'Your first power race. Ski through ? boxes, then swipe up (or press E) to fire what you get.',
       stars: [3, 2, 1],
-      rivals: [{ ...rival(RIVALS.pip, 0.8), risk: 0 }, { ...rival(RIVALS.mika, 0.83), risk: 0.3 }, { ...rival(RIVALS.juno, 0.86), risk: 0.6 }],
+      rivals: [{ ...rival(RIVALS.pip, 0.5, 'rental'), risk: 0 }, { ...rival(RIVALS.mika, 0.62, 'rental'), risk: 0.3 }, { ...rival(RIVALS.juno, 0.7, 'rental'), risk: 0.6 }],
       boxes: [120, 290, 470, 620, 790],
     },
   ],

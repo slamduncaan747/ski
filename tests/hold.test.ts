@@ -98,13 +98,20 @@ describe('hold controls drive the skier', () => {
     expect(ride(t => (t < 0.4 ? inp({ up: true, jump: true }) : inp({ steer: -1, drop: t < 0.42 })), 1.2).air).toBe(false);
   });
 
-  it('a carve held then released swings back to straight down the hill', () => {
-    expect(ride(t => inp({ steer: t < 0.8 ? 1 : 0 }), 2.5).off).toBeLessThan(0.1);
+  it('letting go of a turn holds the line instead of snapping back down the hill', () => {
+    const held = ride(t => inp({ steer: t < 0.5 ? 1 : 0 }), 0.5).off;
+    const after = ride(t => inp({ steer: t < 0.5 ? 1 : 0 }), 0.9).off;
+    expect(held).toBeGreaterThan(0.5);
+    expect(after).toBeGreaterThan(held * 0.75);
   });
 
-  it('a held carve tops out across the hill, never uphill', () => {
-    const { peak } = ride(() => inp({ steer: 1 }), 2.5, 14);
-    expect(peak).toBeGreaterThan(0.8);
-    expect(peak).toBeLessThan(Math.PI / 2);
+  it('hands off, the skis drift back down the run over a few seconds', () => {
+    // Not all the way: off to the side of the run, the valley's tilt angles you back toward the middle.
+    expect(ride(t => inp({ steer: t < 0.5 ? 1 : 0 }), 6).off).toBeLessThan(0.45);
+  });
+
+  it('a held turn keeps turning', () => {
+    const { peak } = ride(() => inp({ steer: 1 }), 1.2, 14);
+    expect(peak).toBeGreaterThan(1.6);
   });
 });

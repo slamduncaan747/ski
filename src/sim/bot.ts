@@ -1,6 +1,10 @@
-import { clamp, makeRng, wrapAngle } from '../core/math';
+import { clamp, lerp, makeRng, wrapAngle } from '../core/math';
 import type { Gate, Pickup, World } from '../world/world';
-import { G_AIR, STEER, type Skier, type SkierInput } from './skier';
+import { Thumb } from './control';
+import { G_AIR, PUMP, turnRateAt, type Skier, type SkierInput } from './skier';
+
+/** Widest line across the slope (radians off the fall line) a rider is comfortable carving at this speed. */
+const reach = (v: number): number => lerp(1.05, 0.58, clamp((v - 8) / 26, 0, 1));
 
 export interface BotOpts {
   /** 0..1: line precision and how often it tucks. */
@@ -18,6 +22,15 @@ export interface BotOpts {
   dyn?: () => { x: number; z: number; vx: number; vz: number; r: number }[];
   /** Things worth skiing through when convenient (power race ? boxes). */
   seek?: () => { x: number; z: number }[];
+  /** The other racers, to tuck into their slipstream and slingshot past. */
+  others?: () => readonly Skier[];
+  /**
+   * Steer with an analog stick instead of a thumb. Off by default: rivals, the autopilot and the
+   * calibration bots all hold screen sides like a player does, with a reaction time set by skill.
+   */
+  analog?: boolean;
+  /** Knows the racing lines: detours for boost pads and tucks into slipstreams (default true). */
+  racecraft?: boolean;
 }
 
 /**
@@ -36,15 +49,52 @@ export class Bot {
   /** The kicker or rail the bot has committed to: the x of its line and where it starts. */
   private feature: { x: number; z0: number } | null = null;
   private buf: ReturnType<World['near']> = [];
+  private thumb: Thumb;
+  private readonly react: number;
+  /** Seconds left on a nervous dab of the brakes. */
+  private check = 0;
   readonly input: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
+  /** When to let go of the gate crouch, in seconds relative to GO (the rocket window is about -0.2..+0.25). */
+  private start: number;
+  private goSeen = -1;
+  private started = false;
+  /** Crouched for a roller, and since when. */
+  private pumpT = -1;
+  private pumpCool = 0;
+  /** Committed to a deep carve through a corner (-1, +1), or 0. */
+  private commit = 0;
 
   constructor(world: World, opts: BotOpts) {
     this.world = world; this.opts = opts;
     this.rnd = makeRng(opts.seed * 31 + 7);
+    this.react = lerp(0.3, 0.1, clamp(opts.skill, 0, 1));
+    this.thumb = new Thumb(this.react, this.rnd);
+    this.start = -0.025 + (this.rnd() - 0.5) * 2 * lerp(0.9, 0.26, clamp(opts.skill, 0, 1));
+  }
+
+  /** The start gate: crouch through the count and let go on the bot's own idea of GO. */
+  private gate(s: Skier): boolean {
+    if (this.started) return false;
+    const I = this.input;
+    if (!s.locked && this.goSeen < 0) this.goSeen = s.t;
+    const rel = s.locked ? -s.goIn : s.t - this.goSeen;
+    I.steer = 0; I.up = false; I.down = false; I.grab = false;
+    I.jump = rel > -1.4 && rel < this.start;
+    if (!s.locked && !I.jump) this.started = true;
+    return !this.started;
+  }
+
+  /** A crest a few metres ahead along the line of travel (how far the snow bulges above a straight line, m). */
+  private crest(s: Skier): number {
+    const T = this.world.terrain, v = Math.max(s.speed, 1), ux = s.vx / v, uz = s.vz / v;
+    const h = (d: number): number => T.heightAt(s.x + ux * d, s.z + uz * d);
+    const d = clamp(v * 0.22, 3, 9);
+    return h(d) - (h(0) + h(d * 2)) / 2;
   }
 
   think(s: Skier, dt: number): SkierInput {
     const I = this.input, W = this.world;
+    if (this.gate(s)) return I;
     I.steer = 0; I.up = false; I.down = false; I.grab = false;
     if (s.grinding) { I.steer = clamp(s.bal * 2.4, -1, 1); I.jump = false; return I; }
     if (s.airborne) { this.air(s); return I; }
@@ -53,15 +103,27 @@ export class Bot {
 
     // Re-plan the line a few times a second.
     this.planT -= dt;
-    const v = s.speed, L = clamp(8 + v * 0.55, 10, 30);
+    const v = s.speed, L = clamp(8 + v * 0.62, 10, 34);
     if (this.planT <= 0) { this.planT = 0.1; this.planX = this.plan(s, L); }
     if (this.rnd() < dt * 0.6) this.wobble = (this.rnd() - 0.5) * (1 - this.opts.skill) * 6;
     const tx = this.planX + this.wobble;
     const want = Math.atan2(tx - s.x, L), e = wrapAngle(want - s.heading);
-    // Steering asks for a carve angle off the fall line; lead it a little while the skis are still swinging.
-    I.steer = clamp((wrapAngle(want - W.terrain.fallYaw(s.z)) + e * 0.35) / STEER.carve, -1, 1);
-    I.up = Math.abs(e) < 0.28 && this.rnd() < 0.55 + this.opts.skill * 0.45;
-    if (v < 4 && Math.abs(e) < 0.6) I.up = true;
+    // Steering is a turn rate: turn toward the target heading hard enough to get there in about an eighth of a second.
+    // Lead it: the skis keep turning while a thumb is still held, so let go early by the rider's reaction time.
+    const rate = turnRateAt(v) * s.stats.turn, lead = this.opts.analog ? 0.06 : this.react + 0.08;
+    let steer = clamp((e - s.steer * rate * lead) / (rate * 0.13), -1, 1);
+    // A real corner ahead: a skilled rider commits to one deep carve through it (charging a turbo) and fires
+    // it on the exit, instead of feathering a dozen small corrections. Riders past middling skill know it.
+    const T = W.terrain, ahead = clamp(v * 1.1, 12, 45), bend = wrapAngle(T.fallYaw(s.z + ahead) - T.fallYaw(s.z));
+    if (this.opts.skill > 0.6 && v > 14 && !this.check) {
+      if (!this.commit && Math.abs(bend) > 0.35 && Math.sign(tx - s.x) !== -Math.sign(bend) && this.rnd() < dt * 6 * this.opts.skill) this.commit = Math.sign(bend);
+      if (this.commit) {
+        const into = wrapAngle(s.heading - T.fallYaw(s.z + ahead * 0.5)) * this.commit, edge = T.pisteDist(s.x + s.vx * 0.5, s.z + s.vz * 0.5);
+        if (into > 0.3 || bend * this.commit < 0.1 || edge > -2) this.commit = 0;
+        else steer = this.commit * Math.max(steer * this.commit, 0.6 + 0.3 * this.opts.skill);
+      }
+    } else this.commit = 0;
+    // Tucking is automatic (run straight and you tuck), so the bot only decides where to point.
 
     // Kickers: load up the ramp and hold through the lip for a perfect pop.
     let jump = false;
@@ -75,7 +137,47 @@ export class Bot {
       const d = r.z - r.len / 2 - s.z;
       if (d > 0 && d < v * 0.6) jump = d > v * 0.18;
     }
+    // Rollers: crouch over the crest, extend down the back side (riders past middling skill know the trick).
+    // Crouching takes both thumbs, so only when the line needs no steering.
+    const busy = !this.opts.analog && Math.abs(steer) > 0.45;
+    if (!jump && this.opts.skill > 0.45 && v > 10) {
+      if (this.pumpT >= 0) {
+        if (s.backside() > PUMP.edge + 0.02 || s.t - this.pumpT > 1.6 || busy) { this.pumpT = -1; this.pumpCool = s.t + 0.5; }
+        else jump = true;
+      } else if (s.t > this.pumpCool && !busy && Math.abs(steer) < 0.3 && this.crest(s) > 0.18) {
+        // One look per crest: a less skilled rider often doesn't think of it.
+        if (this.rnd() < this.opts.skill) { this.pumpT = s.t; jump = true; } else this.pumpCool = s.t + 0.8;
+      }
+    } else this.pumpT = -1;
     I.jump = jump;
+    // Nerve: below expert level, a rider has a speed that feels too fast and dabs the brakes past it.
+    // It is the same brake the player has; it is what makes a skill-0.6 rival slower than a skill-0.9 one.
+    const comfort = this.opts.skill >= 0.97 ? Infinity : 16 + this.opts.skill * 28;
+    if (this.check > 0) { this.check -= dt; I.down = true; }
+    else if (v > comfort && !jump && this.rnd() < dt * 1.5) this.check = 0.25 + this.rnd() * 0.25;
+    // Gates: check speed when the next one is further across than the skis can carve at this speed.
+    const gate = this.opts.gates?.find(g => !g.passed && !g.missed && g.z > s.z + 1);
+    if (gate && !jump) {
+      const dz = gate.z - s.z, dx = Math.abs(gate.x - s.x) - gate.w * 0.3;
+      if (dz < 40 && dx > 0) {
+        const need = Math.atan2(dx, dz) + Math.abs(wrapAngle(s.heading - W.terrain.fallYaw(s.z))) * 0.5;
+        if (need > reach(v) * (0.62 + 0.18 * this.opts.skill) && v > 14) I.down = true;
+      }
+    }
+    // Corners: if the run ahead bends tighter than the skis can turn at this speed, scrub speed first
+    // (brake + steer is a power-slide). Riders cut the corner, so allow a little more than the centreline.
+    if (!jump && v > 15 && !I.down) {
+      const T = W.terrain, avail = turnRateAt(v) * s.stats.turn * (0.95 + 0.2 * this.opts.skill);
+      for (let d = 8; d < v * 1.3 + 12; d += 5) {
+        const z = s.z + d, e = 6, x0 = T.cx(z - e), x1 = T.cx(z), x2 = T.cx(z + e);
+        const d1 = (x2 - x0) / (2 * e), k = Math.abs(x2 - 2 * x1 + x0) / (e * e) / (1 + d1 * d1) ** 1.5;
+        if (v * k > avail) { I.down = true; break; }
+      }
+    }
+    // Loading a jump takes both thumbs, so a thumb-driven rider can't carve while crouched.
+    if (this.opts.analog) I.steer = steer;
+    else if (jump) { this.thumb.release(s.t); I.steer = 0; }
+    else I.steer = this.thumb.update(steer, s.t);
     return I;
   }
 
@@ -117,6 +219,29 @@ export class Bot {
       }
       if (q) { chasing = true; desired = s.x + (q.x - s.x) * Math.min(1, L / Math.max(q.z - s.z, 2)); }
     }
+    if (!gate && !chasing && !this.opts.tricks && this.opts.racecraft !== false) {
+      // Boost pads within easy reach are worth a small detour.
+      for (const b of W.boosts) {
+        const dz = b.z - s.z;
+        if (dz < 8 || dz > 50 || Math.abs(b.x - s.x) > 2 + dz * 0.22 * this.opts.skill) continue;
+        chasing = true; desired = s.x + (b.x - s.x) * Math.min(1, L / Math.max(dz, 2)); break;
+      }
+      // Slipstream: tuck in behind a racer ahead, and pull out to slingshot past once right on their tail.
+      if (!chasing && this.opts.others) {
+        let lead: Skier | null = null;
+        for (const o of this.opts.others()) {
+          if (o === s || !o.grounded || o.tumble > 0) continue;
+          const dz = o.z - s.z;
+          if (dz < 2 || dz > 32 || Math.abs(o.x - s.x) > 3 + dz * 0.2) continue;
+          if (!lead || dz < lead.z - s.z) lead = o;
+        }
+        if (lead) {
+          const dz = lead.z - s.z, close = dz < 6 && s.speed > lead.speed - 0.5;
+          const side = s.x >= lead.x ? 1 : -1;
+          desired = close ? lead.x + side * 2.6 : lead.x;
+        }
+      }
+    }
     if (this.opts.tricks && !gate && !chasing) {
       if (this.feature && s.z > this.feature.z0 + 1) this.feature = null;
       this.feature ??= this.pickFeature(s);
@@ -149,6 +274,11 @@ export class Bot {
           if (d < 2.2) cost += (2.2 - d) * 3 * (1.4 - t);
         }
         if (!this.opts.tricks) for (const k of W.kickers) if (Math.abs(pz - k.z) < k.len && Math.abs(px - k.x) < k.hw + 1) cost += 0.75;
+        // Crevasses: too slow to clear the slot? Then only a snow bridge will do.
+        if (T.crevasses.length) {
+          const cv = T.crevasseAt(px, pz);
+          if (cv && s.speed < cv.f.w * 2.6) cost += 8 * cv.open;
+        }
         for (const o of dyn) {
           const tau = (L * t) / v, d = Math.hypot(o.x + o.vx * tau - px, o.z + o.vz * tau - pz) - o.r;
           if (d < 3) cost += (3 - d) * 4 * (1.4 - t);
