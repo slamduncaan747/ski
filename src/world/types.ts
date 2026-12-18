@@ -5,6 +5,12 @@
 
 export type Surface = 'piste' | 'powder' | 'ice';
 
+/**
+ * What a world is made of: snowy pines, a crystal glacier, a candy mountain, a volcano, a haunted wood,
+ * or a rainbow road in space. Sets the trees, rocks, particles and how hazards look.
+ */
+export type Biome = 'snow' | 'ice' | 'candy' | 'lava' | 'spooky' | 'space';
+
 export interface Theme {
   label: string;
   skyTop: number;
@@ -33,6 +39,10 @@ export interface Theme {
   /** Background mountain tint. */
   peaks: [number, number, number];
   music: { root: number; scale: number[]; bpm: number };
+  /** World kit (default snow). */
+  biome?: Biome;
+  /** 0..1 stars in the sky. */
+  stars?: number;
 }
 
 export type TerrainFeature =
@@ -67,7 +77,7 @@ export type TerrainFeature =
    * A crevasse across the run at z: a slot `w` metres long (downhill) and `d` deep between lx0 and lx1.
    * Clear it with speed, or take a snow bridge ([lx, half-width]); fall in and you climb out at the bottom.
    */
-  | { kind: 'crevasse'; z: number; w: number; d: number; lx0: number; lx1: number; bridges?: [number, number][] }
+  | { kind: 'crevasse'; z: number; w: number; d: number; lx0: number; lx1: number; bridges?: [number, number][]; lava?: boolean }
   /**
    * A cave the run dives through between z0 and z1: sheer walls `w` metres either side of the line and a
    * roof `h` metres up. Ice caves glow blue; rock tunnels are lit by lanterns.
@@ -80,9 +90,10 @@ export interface RailDef { lx: number; z: number; len: number; h: number; kind: 
 export interface BoostDef { lx: number; z: number; w?: number }
 /**
  * Something big that moves: a snowcat grooming back and forth across the run, or a giant snowball that
- * rolls down from the side every `period` seconds. Moves between (lx0, z0) and (lx1, z1).
+ * rolls down from the side every `period` seconds, or a ghost drifting to and fro that knocks you off balance.
+ * Moves between (lx0, z0) and (lx1, z1).
  */
-export interface MoverDef { kind: 'snowcat' | 'boulder'; lx0: number; lx1: number; z0: number; z1?: number; period?: number; phase?: number }
+export interface MoverDef { kind: 'snowcat' | 'boulder' | 'ghost'; lx0: number; lx1: number; z0: number; z1?: number; period?: number; phase?: number }
 
 export type PropDef =
   | { kind: 'hut'; lx: number; z: number; s?: number; ry?: number; roof?: number; sign?: string }
@@ -213,4 +224,6 @@ export interface CourseDef {
   movers?: MoverDef[];
   /** Coin trails ridden in every mode but the lesson (1 coin each). */
   coins?: PickupSpec[];
+  /** The run floats in the void: the ground falls away past its edges, and riding off means a respawn. */
+  floating?: boolean;
 }

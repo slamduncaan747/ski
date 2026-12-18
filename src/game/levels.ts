@@ -224,7 +224,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
       case 'luge': return { kind: 'luge', z0: z(x.z0), z1: z(x.z1), w: num(x.w, 7.5, 3, 20), d: num(x.d, 3, 0.5, 8) };
       case 'crevasse': {
         const bridges = arr(x.bridges, v => (Array.isArray(v) && v.length >= 2 ? [lx(v[0]), num(v[1], 2, 0.5, 12)] as [number, number] : null), 6);
-        return { kind: 'crevasse', z: z(x.z), w: num(x.w, 8, 2, 16), d: num(x.d, 6, 1, 20), lx0: lx(x.lx0, -40), lx1: lx(x.lx1, 40), bridges: bridges.length ? bridges : undefined };
+        return { kind: 'crevasse', z: z(x.z), w: num(x.w, 8, 2, 16), d: num(x.d, 6, 1, 20), lx0: lx(x.lx0, -40), lx1: lx(x.lx1, 40), bridges: bridges.length ? bridges : undefined, ...(x.lava === true ? { lava: true } : {}) };
       }
       case 'tunnel': return { kind: 'tunnel', z0: z(x.z0), z1: z(x.z1), w: num(x.w, 10, 5, 24), h: num(x.h, 9, 4, 20), ice: typeof x.ice === 'boolean' ? x.ice : undefined };
       default: return null;
@@ -234,7 +234,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
   const rail = (x: unknown): RailDef | null => isObj(x) ? { lx: lx(x.lx), z: z(x.z), len: num(x.len, 12, 3, 60), h: num(x.h, 0.6, 0.2, 2), kind: pick(x.kind, ['rail', 'box', 'log'] as const, 'rail') } : null;
   const boost = (x: unknown): BoostDef | null => isObj(x) ? { lx: lx(x.lx), z: z(x.z), w: optNum(x.w, 2, 10) } : null;
   const mover = (x: unknown): MoverDef | null => isObj(x) ? {
-    kind: pick(x.kind, ['snowcat', 'boulder'] as const, 'snowcat'), lx0: lx(x.lx0, -15), lx1: lx(x.lx1, 15), z0: z(x.z0, 300),
+    kind: pick(x.kind, ['snowcat', 'boulder', 'ghost'] as const, 'snowcat'), lx0: lx(x.lx0, -15), lx1: lx(x.lx1, 15), z0: z(x.z0, 300),
     z1: optNum(x.z1, Z0, Z1), period: optNum(x.period, 3, 60), phase: optNum(x.phase, 0, 1),
   } : null;
   const prop = (x: unknown): PropDef | null => {
@@ -330,6 +330,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
     events, alt: optNum(d.alt, 0, 9000),
     zones: arr(d.zones, zone, 20).sort((a, c) => a.z - c.z),
     boosts: arr(d.boosts, boost, 60), movers: arr(d.movers, mover, 20), coins: arr(d.coins, pickup, 60),
+    ...(d.floating === true ? { floating: true } : {}),
   };
 }
 

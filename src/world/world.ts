@@ -65,10 +65,10 @@ export class World {
     for (const b of def.boosts ?? []) this.boosts.push({ x: T.cx(b.z) + b.lx, z: b.z, w: b.w ?? 4, len: 5 });
     (def.movers ?? []).forEach((m, id) => {
       const z1 = m.z1 ?? m.z0, ax = T.cx(m.z0) + m.lx0, bx = T.cx(z1) + m.lx1, dist = Math.hypot(bx - ax, z1 - m.z0);
-      const boulder = m.kind === 'boulder';
+      const boulder = m.kind === 'boulder', ghost = m.kind === 'ghost';
       this.movers.push({
-        id, kind: m.kind, ax, az: m.z0, bx, bz: z1, phase: m.phase ?? 0, r: boulder ? 2.3 : 2.7,
-        period: m.period ?? (boulder ? 7 : 22), dur: boulder ? dist / 15 : 0,
+        id, kind: m.kind, ax, az: m.z0, bx, bz: z1, phase: m.phase ?? 0, r: boulder ? 2.3 : ghost ? 1.5 : 2.7,
+        period: m.period ?? (boulder ? 7 : ghost ? 6 : 22), dur: boulder ? dist / 15 : 0,
       });
     });
     this.buildClearings();
@@ -116,7 +116,7 @@ export class World {
   moverAt(m: Mover, t: number, out: MoverPose = { x: 0, z: 0, vx: 0, vz: 0, heading: 0, on: true, roll: 0 }): MoverPose {
     const dx = m.bx - m.ax, dz = m.bz - m.az;
     let u: number, du: number;
-    if (m.kind === 'snowcat') {
+    if (m.kind !== 'boulder') {
       // Grooming back and forth, easing at each end.
       const w = (Math.PI * 2) / m.period, a = w * t + m.phase * Math.PI * 2;
       u = (1 - Math.cos(a)) / 2; du = (Math.sin(a) * w) / 2;

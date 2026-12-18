@@ -3,6 +3,12 @@ import type { Theme } from './types';
 const MAJOR_PENTA = [0, 2, 4, 7, 9, 12, 14];
 const MINOR_PENTA = [0, 3, 5, 7, 10, 12, 15];
 
+/** What the slick and the deep ground are called in each world (for callouts and the HUD). */
+export const SURFACE_NAMES: Record<string, { ice: string; powder: string }> = {
+  snow: { ice: 'ICE', powder: 'POWDER' }, ice: { ice: 'ICE', powder: 'POWDER' }, candy: { ice: 'CHOCOLATE', powder: 'SUGAR' },
+  lava: { ice: 'OBSIDIAN', powder: 'ASH' }, spooky: { ice: 'BLACK ICE', powder: 'POWDER' }, space: { ice: 'STARDUST', powder: 'VOID' },
+};
+
 export const THEMES = {
   morning: {
     label: 'Morning',
@@ -53,6 +59,17 @@ export const THEMES = {
     rock: [0x6b7c93, 0x4a5a70], pine: [0x2d4f4a, 0x1c3330], snowfall: 0.6, glow: 0,
     peaks: [0x5e7088, 0x3f4f66, 0xeef8ff],
     music: { root: 92.5, scale: [0, 2, 3, 7, 8, 12, 14], bpm: 136 },
+    biome: 'ice',
+  },
+  frost: {
+    label: 'Frost',
+    skyTop: 0x2d5fa8, skyMid: 0x9ccbe6, skyHorizon: 0xe2f4fb, sunColor: 0xf4fbff,
+    sunDir: [0.42, 0.55, 0.52], fog: 0xd2e7f3, fogNear: 160, fogFar: 1500,
+    hemiSky: 0xd6ecf8, hemiGround: 0x6f86a0, hemiIntensity: 1.3, sunIntensity: 2.1,
+    snowLit: 0xf6fbff, snowShade: 0xa6c3e8, snowWarm: 0xf2f8ff,
+    rock: [0x6b7c93, 0x4a5a70], pine: [0x2d4f4a, 0x1c3330], snowfall: 0.6, glow: 0,
+    peaks: [0x5e7088, 0x3f4f66, 0xeef8ff],
+    music: { root: 92.5, scale: [0, 2, 3, 7, 8, 12, 14], bpm: 136 },
   },
   alpine: {
     label: 'High alpine',
@@ -93,5 +110,50 @@ export const THEMES = {
     rock: [0x4d5270, 0x33374f], pine: [0x1d3138, 0x101c22], snowfall: 0.3, glow: 1,
     peaks: [0x4a5a96, 0x37457c, 0xc8d6f5],
     music: { root: 77.78, scale: [0, 3, 5, 7, 10, 12, 15], bpm: 146 },
+    stars: 0.8,
+  },
+  candy: {
+    label: 'Candy',
+    skyTop: 0x5aa8ff, skyMid: 0xa8d6ff, skyHorizon: 0xffd2ec, sunColor: 0xfff2f8,
+    sunDir: [-0.4, 0.62, 0.6], fog: 0xffd6ee, fogNear: 200, fogFar: 1800,
+    hemiSky: 0xffe8f6, hemiGround: 0xb27aa8, hemiIntensity: 1.3, sunIntensity: 2.2,
+    snowLit: 0xfff1f8, snowShade: 0xf2a2cf, snowWarm: 0xfff7e2,
+    rock: [0xff6fa8, 0xd94f8a], pine: [0x55c79a, 0x2f8a6a], snowfall: 0.22, glow: 0.3,
+    peaks: [0xf08ac0, 0xcf62a0, 0xfffafc],
+    music: { root: 130.81, scale: MAJOR_PENTA, bpm: 152 },
+    biome: 'candy',
+  },
+  volcano: {
+    label: 'Volcano',
+    skyTop: 0x12060c, skyMid: 0x4a1418, skyHorizon: 0xff6a2a, sunColor: 0xffb070,
+    sunDir: [0.3, 0.38, 0.8], fog: 0x3a1c1c, fogNear: 150, fogFar: 1400,
+    hemiSky: 0xffb48a, hemiGround: 0x3a1a1a, hemiIntensity: 1.2, sunIntensity: 2.0,
+    snowLit: 0x8a7c82, snowShade: 0x3a3036, snowWarm: 0xd0866a,
+    rock: [0x2a2228, 0x1a1418], pine: [0x2a2228, 0x1a1418], snowfall: 0.4, glow: 1,
+    peaks: [0x2a2026, 0x161216, 0xff5a1a],
+    music: { root: 73.42, scale: [0, 1, 4, 5, 7, 8, 12], bpm: 156 },
+    biome: 'lava',
+  },
+  spooky: {
+    label: 'Haunted',
+    skyTop: 0x0e0820, skyMid: 0x2e1c52, skyHorizon: 0x7a4a96, sunColor: 0xd2f5c8,
+    sunDir: [0.4, 0.32, 0.8], fog: 0x2e2348, fogNear: 70, fogFar: 760,
+    hemiSky: 0xb4a4e4, hemiGround: 0x2a2040, hemiIntensity: 1.15, sunIntensity: 1.35,
+    snowLit: 0xd6cfec, snowShade: 0x75689a, snowWarm: 0xcff2c6,
+    rock: [0x7a7490, 0x55506a], pine: [0x30263a, 0x1c1626], snowfall: 0.12, glow: 1,
+    peaks: [0x2a2040, 0x1c1630, 0x6a5a8a],
+    music: { root: 69.3, scale: [0, 1, 3, 6, 7, 10, 12], bpm: 132 },
+    biome: 'spooky', stars: 0.6,
+  },
+  space: {
+    label: 'Star Road',
+    skyTop: 0x02010a, skyMid: 0x0d0a2e, skyHorizon: 0x3c1a72, sunColor: 0xffffff,
+    sunDir: [0.3, 0.62, 0.6], fog: 0x0d0a2e, fogNear: 320, fogFar: 2600,
+    hemiSky: 0xd0d6ff, hemiGround: 0x4a3a8a, hemiIntensity: 1.6, sunIntensity: 1.5,
+    snowLit: 0xffffff, snowShade: 0x8a7ad0, snowWarm: 0xfff0ff,
+    rock: [0x6a5ad0, 0x3a2a8a], pine: [0x6a5ad0, 0x3a2a8a], snowfall: 0.08, glow: 1,
+    peaks: [0x2a1a5a, 0x1a1040, 0x8a7ad0],
+    music: { root: 110, scale: [0, 2, 4, 7, 9, 11, 12, 14], bpm: 160 },
+    biome: 'space', stars: 1,
   },
 } satisfies Record<string, Theme>;

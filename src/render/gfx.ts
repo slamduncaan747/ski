@@ -39,12 +39,14 @@ export class Gfx {
       uniforms: {
         top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, hor: { value: new THREE.Color() },
         sunC: { value: new THREE.Color() }, sunDir: { value: this.sunDir },
-        cloud: { value: new THREE.Color(0xe9eef5) }, cloudK: { value: 0 },
+        cloud: { value: new THREE.Color(0xe9eef5) }, cloudK: { value: 0 }, stars: { value: 0 },
       },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-      fragmentShader: `uniform vec3 top, mid, hor, sunC, sunDir, cloud; uniform float cloudK; varying vec3 vD;
+      fragmentShader: `uniform vec3 top, mid, hor, sunC, sunDir, cloud; uniform float cloudK, stars; varying vec3 vD;
         void main(){ float h = vD.y; vec3 c = mix(hor, mid, smoothstep(-.02, .2, h)); c = mix(c, top, smoothstep(.2, .78, h));
           float s = max(dot(normalize(vD), sunDir), 0.); c += sunC * (pow(s, 900.) * 2.4 + pow(s, 26.) * .38 + pow(s, 4.) * .14) * (1. - cloudK * .85);
+          if (stars > 0.) { vec3 q = floor(normalize(vD) * 420.); float r = fract(sin(dot(q, vec3(12.9898, 78.233, 45.164))) * 43758.5453);
+            c += vec3(step(.9965, r) * (.55 + .45 * fract(r * 913.)) * smoothstep(-.02, .25, h) * stars); }
           c = mix(c, cloud, cloudK);
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
@@ -106,7 +108,7 @@ export class Gfx {
   applyTheme(t: Theme): void {
     this.theme = t;
     const u = this.skyMat.uniforms;
-    u.cloudK.value = 0;
+    u.cloudK.value = 0; u.stars.value = t.stars ?? 0;
     u.top.value.setHex(t.skyTop); u.mid.value.setHex(t.skyMid); u.hor.value.setHex(t.skyHorizon); u.sunC.value.setHex(t.sunColor);
     this.sunDir.set(...t.sunDir).normalize();
     const fog = this.scene.fog as THREE.Fog;

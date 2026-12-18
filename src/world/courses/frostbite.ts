@@ -26,7 +26,7 @@ export const FROSTBITE: CourseDef = withPieces({
   unlock: 0,
   seed: 311,
   alt: 3020,
-  theme: THEMES.glacier,
+  theme: THEMES.frost,
   length: L,
   center: CENTER,
   path: PATH,

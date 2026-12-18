@@ -64,8 +64,8 @@ try {
     const cards = await page.locator('.course:not(.cup)').count();
     if (cards !== 15) throw new Error(`expected 15 courses, saw ${cards}`);
     if (await page.locator('.course.cup').count() !== 2) throw new Error('expected two cup cards');
-    // The Aurora Cup and its mountains wait for the Frost Cup.
-    if (await page.locator('.course.cup.locked').count() !== 1) throw new Error('expected the Aurora Cup to be locked');
+    // The Star Cup and its mountains wait for the Frost Cup.
+    if (await page.locator('.course.cup.locked').count() !== 1) throw new Error('expected the Star Cup to be locked');
     // The cup's four mountains are open from the start; the lesson's star opens no more yet.
     const open = await page.locator('.course:not(.locked):not(.cup)').count();
     if (open < 5) throw new Error(`expected the lesson and the cup mountains open, ${open} course(s) open`);

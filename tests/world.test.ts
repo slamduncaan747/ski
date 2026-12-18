@@ -42,6 +42,8 @@ describe.each(COURSES.map(c => [c.id, c] as const))('world %s', (_id, def) => {
   it('has a finite, downhill heightfield', () => {
     let prev = Infinity;
     for (let z = 0; z <= def.length; z += 25) {
+      // A floating road can split into two ribbons with nothing between them: skip the void.
+      if (def.floating && T.pisteDist(T.cx(z), z) > 0) continue;
       const h = T.heightAt(T.cx(z), z);
       expect(Number.isFinite(h)).toBe(true);
       expect(h).toBeLessThan(prev + 3);

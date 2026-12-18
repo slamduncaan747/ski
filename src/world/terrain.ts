@@ -218,7 +218,9 @@ export class Terrain {
       const dd = Math.abs(hx - fk.chute), w = fk.chuteW;
       if (dd < w + 5) h += fk.f * (dd < w ? -2.4 * (1 - (dd / w) ** 2) : 1.2 * Math.sin((Math.PI * (dd - w)) / 5));
     }
-    const piste = 1 - smooth((fk ? this.pisteDist(x, z) : alx - d.pisteW) / 16);
+    const pd = fk ? this.pisteDist(x, z) : alx - d.pisteW, piste = 1 - smooth(pd / 16);
+    // A floating road: nothing past its edges but a long way down.
+    if (d.floating && pd > 0.5) h -= (pd - 0.5) * 3 + (pd - 0.5) ** 2 * 0.25;
     h += d.bumps * (0.3 * piste + (1 - piste)) * fbm(x / 34, z / 34, 3, d.seed);
     h += d.bumps * 0.9 * Math.sin(x * 0.028 + z * 0.009) * Math.sin(z * 0.017 + 0.5);
     if (z < -24) h += (z + 24) * (z + 24) * 0.014;

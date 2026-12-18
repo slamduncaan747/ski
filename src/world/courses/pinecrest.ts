@@ -84,7 +84,7 @@ export const PINECREST: CourseDef = {
     {
       id: 'pine-gs', kind: 'slalom', name: 'Giant Slalom',
       blurb: 'Big fast gates through the glades. Miss one and lose 3 seconds.',
-      stars: [60, 51, 46.5],
+      stars: [70, 58, 50],
       slalom: { z0: 120, z1: 1190, spacing: 46, amp: 7, width: 10, penalty: 3 },
     },
   ],

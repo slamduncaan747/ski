@@ -41,7 +41,7 @@ describe('cups', () => {
   });
 
   it('later cups and their mountains open when the cup before is finished', () => {
-    const s = defaultSave(), aurora = CUPS.find(c => c.requires)!, neon = COURSES.find(c => c.id === 'neon')!;
+    const s = defaultSave(), aurora = CUPS.find(c => c.requires)!, neon = COURSES.find(c => c.id === 'starroad')!;
     expect(cupLock(s, aurora)?.id).toBe(aurora.requires);
     expect(isUnlocked(s, neon)).toBe(false);
     s.cups[aurora.requires!] = 4;

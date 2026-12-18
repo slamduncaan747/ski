@@ -1,3 +1,4 @@
+import { SURFACE_NAMES } from '../world/themes';
 import { fmtInt, fmtTime } from '../core/math';
 import { Bot } from '../sim/bot';
 import { kickerFlight } from '../sim/flight';
@@ -16,12 +17,13 @@ export type FeedbackStyle = 'good' | 'great' | 'bad' | 'info' | 'gap' | 'combo';
 export type SfxName =
   | 'pop' | 'grab' | 'land' | 'thud' | 'crash' | 'bonk' | 'gate' | 'miss' | 'cash' | 'flake' | 'token'
   | 'near' | 'carve' | 'count' | 'flow' | 'finish' | 'fail' | 'secret' | 'ice' | 'powder' | 'coin' | 'chest' | 'zone' | 'slide'
-  | 'boost' | 'item' | 'fire' | 'rocket' | 'boom' | 'shield' | 'hit' | 'hurdle';
+  | 'boost' | 'item' | 'fire' | 'rocket' | 'boom' | 'shield' | 'hit' | 'hurdle' | 'turbo';
 export type FxType = 'land' | 'bail' | 'pickup' | 'token' | 'pop' | 'flow' | 'secret' | 'penguin' | 'respawn' | 'coin' | 'chest' | 'multi'
   | 'boom' | 'hit' | 'block' | 'box' | 'poof' | 'boost' | 'turbo1' | 'turbo2';
 export type RunEvent =
   | { k: 'callout'; text: string; style: FeedbackStyle; big?: boolean }
   | { k: 'banner'; title: string; sub?: string }
+  | { k: 'zone'; name: string; sub?: string }
   | { k: 'sfx'; name: SfxName; arg?: number | string | boolean }
   | { k: 'shake'; a: number }
   /** Presentation only: slow time to `scale` for `dur` seconds (near misses). */
@@ -438,8 +440,8 @@ export class Run {
       }
       case 'turbo':
         this.turbos++;
-        if (e.tier === 2) this.say('TURBO!', 'good');
-        this.sfx('carve', e.tier === 2 ? 1 : 0.6);
+        this.say(e.tier === 2 ? 'TURBO!' : 'Turbo', e.tier === 2 ? 'good' : 'info');
+        this.sfx('turbo', e.tier);
         this.emit({ k: 'fx', type: e.tier === 2 ? 'turbo2' : 'turbo1', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
       case 'pump':
@@ -454,7 +456,7 @@ export class Run {
         this.emit({ k: 'fx', type: 'turbo2', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
       case 'surface':
-        this.say(e.s === 'ice' ? 'ICE' : 'POWDER', 'info');
+        this.say(SURFACE_NAMES[this.course.theme.biome ?? 'snow'][e.s === 'ice' ? 'ice' : 'powder'], 'info');
         this.sfx(e.s === 'ice' ? 'ice' : 'powder');
         break;
       case 'bonk': this.sfx('bonk'); this.emit({ k: 'shake', a: 0.3 }); break;
@@ -484,6 +486,11 @@ export class Run {
         const s = r.skier, dx = s.x - q.x, dz = s.z - q.z, d = Math.hypot(dx, dz), min = m.r + 0.5;
         if (d > min + 4) return;
         const above = s.y - W.heightAt(q.x, q.z);
+        if (m.kind === 'ghost') {
+          // Ghosts drift through you: no shove, just a fright that knocks you off balance.
+          if (d < min && above < 4.5 && s.hit('Boo!') && i === 0) { this.say('BOO!', 'bad', true); this.emit({ k: 'shake', a: 0.4 }); }
+          return;
+        }
         if (above > (m.kind === 'boulder' ? 4 : 3.2)) {
           // Cleared it in the air.
           if (i === 0 && d < min + 1 && (this.moverNear.get(m.id) ?? -9) < t - 2) {
@@ -691,7 +698,7 @@ export class Run {
         this.zone = i;
         const zn = Z[i];
         if (zn && fresh && p.z > 5) {
-          this.emit({ k: 'banner', title: zn.name.toUpperCase(), sub: `${fmtInt(Math.round(this.altitude / 10) * 10)} m${zn.whiteout ? ' · WHITEOUT' : ''}` });
+          this.emit({ k: 'zone', name: zn.name, sub: zn.whiteout ? 'WHITEOUT' : undefined });
           this.sfx('zone');
         }
         if (zn?.avalanche && fresh && this.ref && this.kind !== 'avalanche') {
@@ -736,13 +743,27 @@ export class Run {
 
   /** Out of bounds or stuck: put the player back on the piste. */
   private guardrails(dt: number): void {
-    const p = this.player, T = this.world.terrain, lx = Math.abs(p.x - T.cx(p.z));
-    // Out of bounds: past the valley walls, or over the edge of an open ridge.
-    const off = lx > T.wallW(p.z) + 4 || (T.openAt(p.z) > 0.5 && T.pisteDist(p.x, p.z) > 30);
+    const p = this.player, T = this.world.terrain, lx = Math.abs(p.x - T.cx(p.z)), floating = !!this.course.floating;
+    // Out of bounds: past the valley walls, over the edge of an open ridge, or off a floating road into the void.
+    const fell = floating && T.pisteDist(p.x, p.z) > 2.5 && p.y < T.heightAt(T.cx(p.z), p.z) - 3;
+    const off = fell || lx > T.wallW(p.z) + 4 || (T.openAt(p.z) > 0.5 && T.pisteDist(p.x, p.z) > 30);
     this.oobT = off ? this.oobT + dt : 0;
     this.stuckT = p.speed < 1.2 && p.grounded && p.tumble <= 0 ? this.stuckT + dt : 0;
-    if (this.oobT > 2.5 || this.stuckT > 6) { this.say('Back on the piste', 'info'); this.respawn(); }
+    if (this.oobT > (fell ? 0.6 : 2.5) || this.stuckT > 6) {
+      this.say(fell ? 'Fell off!' : 'Back on the piste', fell ? 'bad' : 'info');
+      if (fell) this.emit({ k: 'shake', a: 0.5 });
+      this.respawn();
+    }
+    // Rivals who leave a floating road are fished out the same way, from their own last safe spot.
+    if (floating) for (let i = 1; i < this.racers.length; i++) {
+      const s = this.racers[i].skier;
+      if (this.racers[i].finish !== null) continue;
+      const out = T.pisteDist(s.x, s.z) > 2.5 && s.y < T.heightAt(T.cx(s.z), s.z) - 3;
+      this.rescueT[i] = out ? (this.rescueT[i] ?? 0) + dt : 0;
+      if (this.rescueT[i] > 0.6) { this.rescueT[i] = 0; s.reset(s.safe.x, s.safe.z, T.fallYaw(s.safe.z), 6); s.invuln = 1; }
+    }
   }
+  private rescueT: number[] = [];
 
   private recordGhost(dt: number): void {
     if (!this.event?.ghost) return;

@@ -5,17 +5,17 @@ import { FROSTBITE } from './frostbite';
 import { RIFT } from './rift';
 import { VILLAGE } from './village';
 import { BUNNY } from './bunny';
-import { CANYON } from './canyon';
-import { NEON } from './neon';
-import { RIDGE } from './ridge';
-import { TIMBER } from './timber';
+import { MAGMA } from './magma';
+import { SPOOKY } from './spooky';
+import { STAR } from './star';
+import { SUGAR } from './sugar';
 import { GLACIER } from './glacier';
 import { PINECREST } from './pinecrest';
 import { SUMMIT } from './summit';
 import { SUNSET } from './sunset';
 import { THUNDER } from './thunder';
 
-export const COURSES: CourseDef[] = [BUNNY, FROSTBITE, AVALANCHE, VILLAGE, RIFT, NEON, TIMBER, CANYON, RIDGE, SUMMIT, PINECREST, THUNDER, SUNSET, GLACIER, APEX];
+export const COURSES: CourseDef[] = [BUNNY, FROSTBITE, AVALANCHE, VILLAGE, RIFT, SUGAR, SPOOKY, MAGMA, STAR, SUMMIT, PINECREST, THUNDER, SUNSET, GLACIER, APEX];
 
 /** A cup: four races back to back, points for every finish, a trophy for the top three overall. */
 export interface CupDef {
@@ -32,8 +32,8 @@ export interface CupDef {
 export const CUPS: CupDef[] = [
   { id: 'frost-cup', name: 'Frost Cup', tagline: 'Caves, switchbacks, a village and a glacier rift.', races: ['frost-power', 'pass-power', 'village-power', 'rift-power'], color: '#2f6fe4' },
   {
-    id: 'aurora-cup', name: 'Aurora Cup', tagline: 'A floodlit night race, a timber trail, a red-rock canyon and a sky ridge.',
-    races: ['neon-power', 'timber-power', 'canyon-power', 'ridge-power'], color: '#7b3fe4', requires: 'frost-cup', level: 0.05,
+    id: 'star-cup', name: 'Star Cup', tagline: 'A candy mountain, a haunted wood, a volcano and a rainbow road in space.',
+    races: ['sugar-power', 'spooky-power', 'magma-power', 'star-power'], color: '#ff4fd8', requires: 'frost-cup', level: 0.05,
   },
 ];
 

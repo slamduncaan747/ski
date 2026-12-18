@@ -5,6 +5,7 @@ import { CameraRig, type CamTarget } from '../render/camera';
 import { CourseView } from '../render/courseView';
 import { AvalancheView, GateView, PickupView, PrizeView, Puffs, Tracks, Weather } from '../render/fx';
 import { Gfx, type Quality } from '../render/gfx';
+import { biomeOf } from '../render/biome';
 import { BoostView, MoverView, PowerView } from '../render/power';
 import { disposeTree, nameTag } from '../render/materials';
 import { SkierRig, YetiRig, type PoseState, type RigOpts } from '../render/rig';
@@ -73,6 +74,7 @@ export class App implements MenuHost, EditorHost {
   private runViews: { dispose(): void; update?(t: number): void }[] = [];
   private avalanche: AvalancheView | null = null;
   private movers: MoverView | null = null;
+  private sprayCol = 0xffffff;
   private boosts: BoostView | null = null;
   private powerView: PowerView | null = null;
   private drawn: { x: number; y: number; z: number; heading: number }[] = [];
@@ -274,6 +276,11 @@ export class App implements MenuHost, EditorHost {
     this.movers = w.movers.length ? new MoverView(w, this.gfx.scene) : null;
     this.boosts = w.boosts.length ? new BoostView(w, this.gfx.scene) : null;
     this.gfx.applyTheme(c.theme);
+    // The world's own spray, tracks and falling particles.
+    const kit = biomeOf(c.theme.biome);
+    this.sprayCol = kit.spray ?? c.theme.snowLit;
+    (this.tracks.mesh.material as THREE.MeshBasicMaterial).color.setHex(kit.track);
+    (this.weather.points.material as THREE.PointsMaterial).color.setHex(kit.weather);
     this.audio.setTheme(c.theme);
     this.applySettings();
     this.tracks.clear(); this.puffs.clear();
@@ -476,7 +483,7 @@ export class App implements MenuHost, EditorHost {
     }
     this.gfx.placeSun(tg.x, tg.y, tg.z);
     this.view.update(this.t, wdt, tg.z, this.run?.penguins);
-    this.movers?.update(this.run ? this.run.age : this.t, wdt, this.puffs, this.course!.theme.snowLit);
+    this.movers?.update(this.run ? this.run.age : this.t, wdt, this.puffs, this.sprayCol);
     this.boosts?.update(this.t);
     this.view.goggles.visible = this.run ? this.run.secretVisible : !this.save.secrets.includes(this.world.def.id);
     this.smoke(wdt, tg.z);
@@ -565,7 +572,7 @@ export class App implements MenuHost, EditorHost {
         const rate = (s.sprayK * (ice ? 50 : 60) + (pow ? 22 + s.speed * 1.4 : 0) + (s.tuck > 0.5 ? 4 : 0)) * (mine ? 1 : 0.5) * q;
         act.spray += rate * dt;
         const side = -(Math.sign(s.lean) || 1), lx = Math.cos(s.heading), lz = -Math.sin(s.heading), fx = Math.sin(s.heading), fz = Math.cos(s.heading);
-        const col = this.course!.theme.snowLit;
+        const col = this.sprayCol;
         while (act.spray >= 1) {
           act.spray--;
           const out = 2 + s.sprayK * 4;
@@ -695,6 +702,7 @@ export class App implements MenuHost, EditorHost {
     switch (e.k) {
       case 'callout': this.hud.callout(e.text, e.style, e.big); break;
       case 'banner': this.hud.showBanner(e.title, e.sub); break;
+      case 'zone': this.hud.showZone(e.name, e.sub); break;
       case 'sfx': this.sfx(e.name, e.arg); break;
       case 'shake': if (this.save.settings.shake) this.cam.shake = Math.max(this.cam.shake, e.a); break;
       case 'slowmo': this.slowmo(e.scale, e.dur); this.cam.punch(e.scale < 0.3 ? 7 : 4); break;
@@ -714,13 +722,14 @@ export class App implements MenuHost, EditorHost {
       case 'near': { const n = Number(arg) || 1; A.near(n % 100, n >= 100); break; }
       case 'coin': A.coin(Number(arg) || 0); break;
       case 'carve': A.carve(Number(arg) || 0); break;
+      case 'turbo': A.turbo(Number(arg) || 1); break;
       case 'secret': A.flow(); A.cash(); break;
       default: A[name](); break;
     }
   }
 
   private landPuff(x: number, y: number, z: number, impact: number): void {
-    const n = 8 + Math.min(16, impact | 0), col = this.course!.theme.snowLit;
+    const n = 8 + Math.min(16, impact | 0), col = this.sprayCol;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2, v = 2.5 + Math.min(5, impact * 0.25);
       this.puffs.emit(x + Math.cos(a) * 0.5, y, z + Math.sin(a) * 0.5, Math.cos(a) * v, 1.5, Math.sin(a) * v, 1, 0.9 + impact * 0.02, col, 0.7, 6);
@@ -743,8 +752,8 @@ export class App implements MenuHost, EditorHost {
         this.cam.bump(Math.min(0.35, imp * 0.014));
         break;
       }
-      case 'bail': burst(26, this.course!.theme.snowLit, 6, 1.3, 0.9, 6, 3); break;
-      case 'pop': burst(7, this.course!.theme.snowLit, 3, 0.8, 0.5, 6); break;
+      case 'bail': burst(26, this.sprayCol, 6, 1.3, 0.9, 6, 3); break;
+      case 'pop': burst(7, this.sprayCol, 3, 0.8, 0.5, 6); break;
       case 'pickup': burst(10, 0x9fe8ff, 3, 0.45, 0.7, -3); break;
       case 'token': burst(12, 0xffd25a, 3.5, 0.5, 0.7, -3); break;
       case 'flow': burst(26, 0xb3a6ff, 6, 0.6, 0.8, -1, 1); break;
@@ -754,14 +763,14 @@ export class App implements MenuHost, EditorHost {
       case 'multi': burst(36, 0xb3a6ff, 7, 0.6, 1, -1, 2); this.hud.flash(0.35); break;
       case 'penguin': burst(10, 0xffffff, 3, 0.6, 0.6, 6); break;
       case 'respawn': burst(18, 0xffffff, 4, 0.9, 0.7, 4); this.cam.snap(); break;
-      case 'boom': burst(60, this.course!.theme.snowLit, 10, 1.6, 1.4, 5, 6); burst(18, 0xff8a3d, 6, 0.8, 0.6, -1, 3); break;
+      case 'boom': burst(60, this.sprayCol, 10, 1.6, 1.4, 5, 6); burst(18, 0xff8a3d, 6, 0.8, 0.6, -1, 3); break;
       case 'hit': burst(22, 0xffffff, 6, 0.9, 0.8, 6, 3); break;
       case 'block': burst(20, 0x8fe8ff, 5, 0.6, 0.6, -1, 2); break;
       case 'box': for (const c of [0xff6b5a, 0xffc23d, 0x3fd68a, 0x2f6fe4, 0x7b6cff]) burst(4, c, 4, 0.45, 0.6, -2, 2); break;
       case 'poof': burst(10, 0xffffff, 3, 0.6, 0.5, 5); break;
       case 'boost': burst(14, 0x5fe8ff, 4, 0.5, 0.5, -1, 1); this.cam.punch(3); break;
-      case 'turbo1': burst(12, 0x5fb8ff, 4, 0.35, 0.4, -1, 1); this.cam.punch(1.5); break;
-      case 'turbo2': burst(18, 0xffa13d, 5, 0.4, 0.5, -1, 1); this.cam.punch(3); break;
+      case 'turbo1': burst(16, 0x5fb8ff, 5, 0.4, 0.45, -1, 1); this.cam.punch(2.5); break;
+      case 'turbo2': burst(26, 0xffa13d, 6, 0.5, 0.55, -1, 1); this.cam.punch(4.5); this.cam.shake = Math.max(this.cam.shake, 0.25); break;
     }
   }
 

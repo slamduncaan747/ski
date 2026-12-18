@@ -23,6 +23,33 @@ export interface RigOpts { jacket: number; hat: string; ski?: number; pants?: nu
 const V = THREE.Vector3, UP = new V(0, 1, 0);
 const _a = new V(), _b = new V(), _d = new V();
 
+let shadowTex: THREE.CanvasTexture | null = null;
+/** A soft round contact shadow (radial fade, no hard edge) that lies flat on the slope. */
+function blobShadow(r: number): THREE.Mesh {
+  if (!shadowTex && typeof document !== 'undefined') {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d');
+    if (x) {
+      const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.55, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    }
+    shadowTex = new THREE.CanvasTexture(c);
+  }
+  const geo = new THREE.PlaneGeometry(r * 2, r * 2).rotateX(-Math.PI / 2);
+  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x1c2233, alphaMap: shadowTex, transparent: true, opacity: 0.22, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+}
+const _n = new V(), _sq = new THREE.Quaternion();
+/** Sit a contact shadow on the ground under (x,z), tilted to the slope so it never floats or clips. */
+function placeShadow(m: THREE.Mesh, x: number, z: number, ground: (x: number, z: number) => number, air: number): void {
+  const g = ground(x, z), e = 0.9;
+  _n.set(ground(x - e, z) - ground(x + e, z), 2 * e, ground(x, z - e) - ground(x, z + e)).normalize();
+  m.quaternion.copy(_sq.setFromUnitVectors(UP, _n));
+  m.position.set(x, g + 0.04, z);
+  m.scale.setScalar(clamp(1 - air * 0.06, 0.35, 1));
+  (m.material as THREE.MeshBasicMaterial).opacity = clamp(0.22 - air * 0.012, 0.05, 0.22);
+}
+
 export const HAT_IDS = ['bobble', 'beanie', 'viking', 'cat', 'party', 'crown', 'horns', 'helmet'] as const;
 
 /** Chibi skier: big head, chunky skis, scarf that streams in the wind, squash-and-stretch landings. */
@@ -89,8 +116,7 @@ export class SkierRig implements Rig {
       this.leanG.add(up, mit, pole); this.arms.push({ s, up, mit, pole });
     }
     this.setHat(o.hat);
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.9, 18), new THREE.MeshBasicMaterial({ color: 0x2a3040, transparent: true, opacity: 0.28, depthWrite: false }));
-    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow = blobShadow(0.75);
     this.root.traverse(m => { if ((m as THREE.Mesh).isMesh) (m as THREE.Mesh).castShadow = !ghost; });
   }
 
@@ -189,10 +215,7 @@ export class SkierRig implements Rig {
       sg.position.set(Math.sin(this.t * 7 - i * 0.9) * 0.05 * (i + 1) * wind - lean * i * 0.04, 0.66 - i * (0.02 + crouch * 0.03) + Math.sin(this.t * 9 - i) * 0.02 * Math.min(1, sp * 0.05) * i, -0.22 - i * 0.19);
       sg.rotation.x = -0.3;
     });
-    const g = ground(r.x, r.z), air = Math.max(0, r.y - g);
-    this.shadow.position.set(r.x, g + 0.06, r.z);
-    this.shadow.scale.setScalar(clamp(1 - air * 0.06, 0.35, 1));
-    (this.shadow.material as THREE.MeshBasicMaterial).opacity = clamp(0.3 - air * 0.015, 0.08, 0.3);
+    placeShadow(this.shadow, r.x, r.z, ground, Math.max(0, r.y - ground(r.x, r.z)));
   }
 
   private link(m: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3, w: number): void {
@@ -231,8 +254,7 @@ export class YetiRig implements Rig {
     const mouth = add(sph(0.5), toon(0x1b2440), 0, 2.62, 0.82); mouth.scale.set(0.3, 0.1, 0.05);
     add(new THREE.BoxGeometry(1.1, 0.12, 3), toon(0x7b6cff), 0, 0.05, 0);
     g.scale.setScalar(0.82);
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(1.6, 18), new THREE.MeshBasicMaterial({ color: 0x2a3040, transparent: true, opacity: 0.28, depthWrite: false }));
-    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow = blobShadow(1.3);
   }
 
   kick(a: number): void { this.sqV += a; }
@@ -247,9 +269,7 @@ export class YetiRig implements Rig {
     this.body.rotation.set(r.airPitch + (r.tumble ? Math.sin(this.t * 12) * r.tumble : 0), r.airSpin, -r.lean * 0.35, 'YXZ');
     this.body.position.y = r.airborne ? 0 : Math.abs(Math.sin(this.t * 6)) * 0.08;
     this.arms.forEach((a, i) => { a.rotation.z = (i ? -1 : 1) * (0.4 + (r.airborne ? 0.9 : 0.2 * Math.sin(this.t * 4 + i))); });
-    const g = ground(r.x, r.z), air = Math.max(0, r.y - g);
-    this.shadow.position.set(r.x, g + 0.06, r.z);
-    this.shadow.scale.setScalar(clamp(1 - air * 0.06, 0.35, 1));
+    placeShadow(this.shadow, r.x, r.z, ground, Math.max(0, r.y - ground(r.x, r.z)));
   }
 }
 

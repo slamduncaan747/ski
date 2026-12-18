@@ -169,6 +169,12 @@ export class AudioEngine {
   fail(): void { [392, 330, 262].forEach((n, i) => this.tone(n, n * 0.98, 0.3, 'triangle', 0.12, i * 0.15)); }
   ui(): void { this.tone(700, 900, 0.06, 'sine', 0.06); }
   boost(): void { this.tone(330, 990, 0.28, 'sawtooth', 0.07); this.noise(0.4, 800, 3200, 0.1, 0.8); }
+  /** A fired carve turbo: a rising whoosh, higher and longer for the big orange one. */
+  turbo(tier: number): void {
+    const big = tier >= 2;
+    this.tone(big ? 392 : 330, big ? 1568 : 880, big ? 0.32 : 0.2, 'sawtooth', big ? 0.065 : 0.045);
+    this.noise(big ? 0.45 : 0.3, 900, big ? 4200 : 3000, big ? 0.09 : 0.06, 0.8);
+  }
   item(): void { [659, 880, 1175].forEach((n, i) => this.tone(n, n, 0.09, 'square', 0.05, i * 0.05)); }
   fire(): void { this.tone(520, 180, 0.22, 'triangle', 0.12); this.noise(0.25, 2400, 600, 0.12, 0.9); }
   rocket(): void { this.noise(1.2, 300, 1800, 0.22, 0.5); this.tone(110, 330, 0.6, 'sawtooth', 0.06); }

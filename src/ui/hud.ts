@@ -1,3 +1,4 @@
+import { SURFACE_NAMES } from '../world/themes';
 import { clamp, fmtInt, fmtTime } from '../core/math';
 import { Combo } from '../game/combo';
 import type { FeedbackStyle, Run } from '../game/run';
@@ -65,6 +66,13 @@ export class Hud {
   private prompt = $('prompt');
   private promptT = new Text(this.prompt, true);
   private banner = $('banner');
+  private zoneTag = $('zoneTag');
+  private zoneT = 0;
+  private place = $('place');
+  private placeN = new Text($('placeN'));
+  private placeS = new Text($('placeS'));
+  private placeOf = new Text($('placeOf'));
+  private lastPlace = 0;
   private bannerT = 0;
   private vig = { danger: $('danger'), speed: $('speedLines'), flow: $('flowGlow') };
   private marks: HTMLElement[] = [];
@@ -102,6 +110,7 @@ export class Hud {
     this.evName.set(ev ? `${KIND_ICON[ev.kind]} ${ev.name}` : `${KIND_ICON.freeride} ${run.course.name} · ${KIND_LABEL.freeride}`);
     this.callouts.innerHTML = '';
     this.banner.innerHTML = '';
+    show(this.zoneTag, false); this.zoneT = 0; this.lastPlace = 0;
     show(this.combo, false); show(this.air, false); show(this.meter, false); show(this.coach, false);
     this.setPrompt(null);
     this.track.innerHTML = '<span class="flag">🏁</span>';
@@ -171,13 +180,20 @@ export class Hud {
     let ico = '', val = '';
     switch (kind) {
       case 'slalom': ico = '🚩'; val = `${run.gates.filter(g => g.passed).length} / ${run.gates.length}`; break;
-      case 'rivals': case 'power': { const pl = run.place(); ico = kind === 'power' ? '⚡' : '🏁'; val = `${pl}${pl === 1 ? 'st' : pl === 2 ? 'nd' : pl === 3 ? 'rd' : 'th'} / ${run.racers.length}`; break; }
+      case 'rivals': case 'power': {
+        // Races show the place big in the corner instead, Mario Kart style.
+        const pl = run.place();
+        this.placeN.set(String(pl)); this.placeS.set(pl === 1 ? 'st' : pl === 2 ? 'nd' : pl === 3 ? 'rd' : 'th'); this.placeOf.set(`/${run.racers.length}`);
+        if (pl !== this.lastPlace) { this.place.className = `p${Math.min(pl, 4)}${this.lastPlace ? (pl < this.lastPlace ? ' up' : ' down') : ''}`; this.lastPlace = pl; }
+        break;
+      }
       case 'trick': case 'freeride': ico = '✦'; val = fmtInt(run.score); break;
       case 'collect': ico = '🪙'; val = `${run.tokens.filter(t => t.got).length} / ${run.tokens.length}`; break;
       case 'avalanche': ico = '⚠'; val = `${Math.max(0, Math.round(p.z - run.avalancheZ))} m`; break;
       case 'tutorial': ico = '✓'; val = `${run.coach!.goals.filter(g => g.done).length} / 4`; break;
     }
     show(this.metricChip, !!val);
+    show(this.place, kind === 'rivals' || kind === 'power');
     this.metricIco.set(ico); this.metric.set(val);
 
     // Combo.
@@ -210,7 +226,7 @@ export class Hud {
 
     // Surface underfoot.
     const sv = p.grounded && p.surface !== 'piste' ? p.surface : '';
-    if (sv !== this.surfV) { this.surfV = sv; show(this.surf, !!sv); this.surf.className = `chip ${sv}`; this.surf.textContent = sv === 'ice' ? '❄ ICE' : sv === 'powder' ? '☁ POWDER' : ''; }
+    if (sv !== this.surfV) { this.surfV = sv; show(this.surf, !!sv); this.surf.className = `chip ${sv}`; const nm = SURFACE_NAMES[run.course.theme.biome ?? 'snow']; this.surf.textContent = sv === 'ice' ? `❄ ${nm.ice}` : sv === 'powder' ? `☁ ${nm.powder}` : ''; }
 
     // Rail balance.
     show(this.meter, !!p.grinding);
@@ -245,15 +261,17 @@ export class Hud {
     // Altitude and coins.
     show(this.alt, !!run.course.alt);
     if (run.course.alt) this.altT.set(`⛰ ${fmtInt(Math.round(run.altitude / 5) * 5)} m`);
-    show(this.coinChip, run.coins.length > 0 || run.coinsGot > 0);
+    show(this.coinChip, run.coinsGot > 0);
     this.coinN.set(String(run.coinsGot));
 
     // Standings (rivals), refreshed a few times a second.
     this.standT -= dt;
     if (this.rows.length && this.standT <= 0) {
       this.standT = 0.2;
-      const order = run.standings();
+      const order = run.standings(), me = order.findIndex(r => r.id === 0);
       order.forEach((r, k) => {
+        // Phones only show the racers either side of you (CSS hides the rest).
+        this.rows[r.id].classList.toggle('far', Math.abs(k - me) > 1);
         const li = this.rows[r.id];
         li.style.order = String(k);
         (li.firstElementChild as HTMLElement).textContent = String(k + 1);
@@ -265,6 +283,7 @@ export class Hud {
 
     // Banner lifetime.
     if (this.bannerT > 0) { this.bannerT -= dt; if (this.bannerT <= 0) this.banner.classList.add('out'); }
+    if (this.zoneT > 0) { this.zoneT -= dt; if (this.zoneT <= 0) this.zoneTag.classList.add('out'); }
   }
 
   /** Pin the air widget to the skier's screen position (pixels), or hide it when off screen. */
@@ -294,6 +313,13 @@ export class Hud {
     this.banner.classList.remove('out');
     this.banner.innerHTML = `<div class="b${title === 'GO!' ? ' go' : ''}${title.length > 8 ? ' long' : ''}">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}`;
     this.bannerT = short ? 0.85 : 2.6;
+  }
+
+  /** A section name: a small sign that slides in at the top, never over the track ahead. */
+  showZone(name: string, sub?: string): void {
+    this.zoneTag.className = '';
+    this.zoneTag.innerHTML = `${esc(name)}${sub ? ` <small>${esc(sub)}</small>` : ''}`;
+    this.zoneT = 2.4;
   }
 
   clearBanner(): void { this.banner.innerHTML = ''; this.bannerT = 0; }

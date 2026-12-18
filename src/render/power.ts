@@ -77,12 +77,25 @@ export class MoverView {
         add(new THREE.BoxGeometry(4.6, 1, 0.35), yel, 0, 0.6, 2.7);
         add(new THREE.BoxGeometry(3, 0.35, 1.2), ink, 0, 0.35, -2.9);
         light = add(new THREE.SphereGeometry(0.22, 8, 6), lightMat, 0, 3.35, -0.5);
+      } else if (m.kind === 'ghost') {
+        // A sheet ghost: glowing body, wavy hem, big black eyes. It bobs as it drifts.
+        const body = new THREE.Group(), sheet = new THREE.MeshToonMaterial({ color: 0xeef0ff, emissive: 0x8a7ad8, emissiveIntensity: 0.55, transparent: true, opacity: 0.88 });
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.95, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), sheet); head.position.y = 1.1;
+        const hem = new THREE.CylinderGeometry(0.95, 1.2, 1.3, 16, 2, true), hp = hem.attributes.position;
+        for (let k = 0; k < hp.count; k++) if (hp.getY(k) < 0) hp.setY(k, hp.getY(k) + Math.sin(Math.atan2(hp.getZ(k), hp.getX(k)) * 6) * 0.18);
+        const skirt = new THREE.Mesh(hem, sheet); skirt.position.y = 0.45; (skirt.material as THREE.Material).side = THREE.DoubleSide;
+        const eye = new THREE.MeshBasicMaterial({ color: 0x1b1030 });
+        for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), eye); e.scale.set(1, 1.5, 0.5); e.position.set(s * 0.32, 1.35, 0.85); body.add(e); }
+        const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), eye); mouth.scale.set(1, 1.3, 0.4); mouth.position.set(0, 0.95, 0.9); body.add(mouth);
+        body.add(head, skirt); g.add(body); spin = body;
       } else {
-        const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(m.r, 2), snow);
+        const lava = world.def.theme.biome === 'lava';
+        const rockMat = lava ? toon(0x2a2228) : snow, emb = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
+        const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(m.r, lava ? 1 : 2), rockMat);
         ball.castShadow = true; ball.position.y = m.r * 0.92;
         // Lumps so the roll reads.
         for (let i = 0; i < 7; i++) {
-          const lump = new THREE.Mesh(new THREE.IcosahedronGeometry(m.r * 0.32, 1), snow);
+          const lump = new THREE.Mesh(new THREE.IcosahedronGeometry(m.r * 0.32, 1), lava && i % 2 ? emb : rockMat);
           const a = i * 2.4, b = i * 1.3;
           lump.position.set(Math.cos(a) * Math.cos(b) * m.r * 0.85, Math.sin(b) * m.r * 0.85, Math.sin(a) * Math.cos(b) * m.r * 0.85);
           ball.add(lump);
@@ -107,6 +120,13 @@ export class MoverView {
       if (!q.on) return;
       it.g.position.set(q.x, W.heightAt(q.x, q.z), q.z);
       it.g.rotation.y = q.heading;
+      if (m.kind === 'ghost') {
+        // Floats and sways; faces the way it drifts.
+        it.g.position.y += 1.1 + Math.sin(time * 2.4 + i) * 0.35;
+        if (it.spin) it.spin.rotation.z = Math.sin(time * 3 + i) * 0.15;
+        it.g.rotation.y = Math.PI + Math.sin(time * 0.9 + i) * 0.5; // it peers back up the hill at you
+        return;
+      }
       if (it.spin) it.spin.rotation.x = q.roll;
       if (it.light) it.light.visible = Math.sin(time * 9) > 0;
       const v = Math.hypot(q.vx, q.vz);
@@ -126,6 +146,7 @@ export class PowerView {
   private power: Power;
   private world: World;
   private boxes: THREE.InstancedMesh;
+  private cores: THREE.InstancedMesh;
   private balls: THREE.Mesh[] = [];
   private bombs: THREE.Mesh[] = [];
   private rings: THREE.Mesh[] = [];
@@ -136,17 +157,24 @@ export class PowerView {
 
   constructor(power: Power, world: World, racers: number, scene: THREE.Scene) {
     this.power = power; this.world = world;
+    // Item boxes: a self-lit rainbow glass shell (bright in any world's light) around a white "?" core.
+    const shellTex = canvasTex(128, 128, g => {
+      const gr = g.createRadialGradient(64, 64, 10, 64, 64, 90);
+      gr.addColorStop(0, 'rgba(255,255,255,0.18)'); gr.addColorStop(1, 'rgba(255,255,255,0.55)');
+      g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = 'rgba(255,255,255,1)'; g.lineWidth = 12; g.strokeRect(6, 6, 116, 116);
+    });
     const qTex = canvasTex(128, 128, g => {
       g.fillStyle = '#ffffff'; g.fillRect(0, 0, 128, 128);
-      g.strokeStyle = '#1b2440'; g.lineWidth = 10; g.strokeRect(5, 5, 118, 118);
-      g.fillStyle = '#1b2440'; g.font = '96px Anton, Impact, Arial Black, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText('?', 64, 70);
+      g.fillStyle = '#ffffff'; g.strokeStyle = '#1b2440'; g.lineWidth = 9; g.font = '104px Anton, Impact, Arial Black, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#ff4fa0'; g.strokeText('?', 64, 70); g.fillText('?', 64, 70);
     });
-    const boxMat = new THREE.MeshToonMaterial({ map: qTex, emissive: 0x333333 });
-    this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1.25, 1.25, 1.25), boxMat, Math.max(1, power.boxes.length));
-    this.boxes.frustumCulled = false;
+    const n = Math.max(1, power.boxes.length);
+    this.boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), new THREE.MeshBasicMaterial({ map: shellTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }), n);
+    this.cores = new THREE.InstancedMesh(new THREE.BoxGeometry(0.78, 0.78, 0.78), new THREE.MeshBasicMaterial({ map: qTex, toneMapped: false }), n);
+    for (const im of [this.boxes, this.cores]) { im.frustumCulled = false; this.root.add(im); }
+    this.boxes.renderOrder = 2;
     for (let i = 0; i < power.boxes.length; i++) this.boxes.setColorAt(i, _c.setHex(0xffffff));
-    this.root.add(this.boxes);
     const ballGeo = new THREE.IcosahedronGeometry(0.6, 1), ballMat = toon(0xf4f8ff);
     for (let i = 0; i < 10; i++) { const b = new THREE.Mesh(ballGeo, ballMat); b.visible = false; b.castShadow = true; this.root.add(b); this.balls.push(b); }
     const bombGeo = new THREE.SphereGeometry(0.75, 12, 10), bombMat = toon(0x2b2f4a, { emissive: 0xe8473c, emissiveIntensity: 0.35 }, true);
@@ -171,13 +199,16 @@ export class PowerView {
   update(t: number, dt: number, skiers: Skier[], at: { x: number; y: number; z: number; heading: number }[], puffs: Puffs): void {
     const P = this.power, W = this.world;
     P.boxes.forEach((b, i) => {
-      if (b.cool > 0) { this.boxes.setMatrixAt(i, _m.makeScale(0, 0, 0)); return; }
+      if (b.cool > 0) { this.boxes.setMatrixAt(i, _m.makeScale(0, 0, 0)); this.cores.setMatrixAt(i, _m); return; }
       const pop = Math.min(1, (2.5 - Math.max(0, b.cool)) * 2);
       _q.setFromEuler(new THREE.Euler(0.35, t * 1.8 + i, 0.2));
-      this.boxes.setMatrixAt(i, _m.compose(_p.set(b.x, b.y + Math.sin(t * 2.4 + i) * 0.18, b.z), _q, _s.setScalar(pop)));
-      this.boxes.setColorAt(i, _c.setHSL((t * 0.25 + i * 0.13) % 1, 0.85, 0.62));
+      _p.set(b.x, b.y + 0.25 + Math.sin(t * 2.4 + i) * 0.22, b.z);
+      this.boxes.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(pop)));
+      this.boxes.setColorAt(i, _c.setHSL((t * 0.3 + i * 0.13) % 1, 1, 0.6));
+      _q.setFromEuler(new THREE.Euler(0.35, -t * 2.6 + i, 0.2));
+      this.cores.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(pop)));
     });
-    this.boxes.instanceMatrix.needsUpdate = true;
+    this.boxes.instanceMatrix.needsUpdate = true; this.cores.instanceMatrix.needsUpdate = true;
     if (this.boxes.instanceColor) this.boxes.instanceColor.needsUpdate = true;
 
     let nb = 0, nm = 0;

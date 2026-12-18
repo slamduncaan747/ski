@@ -65,7 +65,7 @@ export const turnRateAt = (speed: number, slide = false): number =>
  * it: `dv` m/s and `burn` seconds of rocket per tier.
  * Short swings never charge, so wiggling down a straight costs more than it pays; corners pay.
  */
-export const CHARGE = { deep: 0.5, skid: 0.22, v: 11, blue: 0.85, orange: 1.7, grace: 0.15, dv: [0, 1.2, 2.4], burn: [0, 0.18, 0.4] } as const;
+export const CHARGE = { deep: 0.5, skid: 0.22, v: 11, blue: 0.5, orange: 1.1, grace: 0.15, cool: 1, dv: [0, 1.2, 2.4], burn: [0, 0.18, 0.4] } as const;
 /**
  * Pumping: crouch (hold jump) over a crest and the legs soak it up; extend (let go) on the back side and
  * you push the snow away for up to `max` m/s, `k` per unit of extra downslope. `edge` is the least
@@ -104,6 +104,8 @@ export class Skier {
   airV0 = 0;
   grabType: GrabType | null = null; grabs: GrabRecord[] = [];
   tumble = 0; invuln = 0; revert = 0;
+  /** When the last turbo fired. */
+  turboT = -9;
   /** Carve charge: the side being carved, radians of clean turn so far, and the spark tier it has reached. */
   chargeSide = 0; chargeA = 0; charge = 0; private chargeOff = 0;
   bal = 0; grindT = 0; lastRail: Rail | null = null; railAir = false;
@@ -155,7 +157,7 @@ export class Skier {
   reset(x: number, z: number, heading = 0, speed = 0): void {
     Object.assign(this, {
       x, z, y: this.world.rideY(x, z), vx: Math.sin(heading) * speed, vy: 0, vz: Math.cos(heading) * speed, heading,
-      airborne: false, grinding: null, gvy: null, tumble: 0, invuln: 0, airSpin: 0, airPitch: 0, spinV: 0,
+      airborne: false, grinding: null, gvy: null, tumble: 0, invuln: 0, airSpin: 0, airPitch: 0, spinV: 0, turboT: -9,
       crouch: 0, steer: 0, lean: 0, revert: 0, tuck: 0, grabType: null, grabs: [], popQueued: false, takeoff: null,
       lastRail: null, railAir: false, flow: 0, flowT: 0, airTime: 0, airV0: 0, bal: 0,
       sink: 0, landIn: -1, rotT: -9, chargeSide: 0, chargeA: 0, charge: 0, rocketT: 0, shieldT: 0,
@@ -469,11 +471,12 @@ export class Skier {
     } else if ((this.chargeOff += dt) > H.grace || (side && side !== this.chargeSide) || !control || this.brake) {
       // Straightened up, switched edges or bailed out of it: fire whatever was charged.
       if (this.chargeSide !== 0 && this.chargeA > 0.4) {
-        const tier = control && !this.brake ? this.charge : 0;
+        // One turbo a second at most: corners pay, snaking down a straight doesn't.
+        const tier = control && !this.brake && this.t - this.turboT >= H.cool ? this.charge : 0;
         this.emit({ t: 'carve', q: Math.min(1, this.chargeA / H.orange), tier });
         if (tier) {
           speed = Math.min(speed + H.dv[tier], Math.max(speed, this.maxSpeed));
-          this.rocketT = Math.max(this.rocketT, H.burn[tier]);
+          this.rocketT = Math.max(this.rocketT, H.burn[tier]); this.turboT = this.t;
           this.emit({ t: 'turbo', tier });
         }
       }
@@ -526,7 +529,7 @@ export class Skier {
       const cv = T.crevasseAt(this.x, this.z);
       if (cv && cv.open * cv.f.d > 2.4) {
         const f = cv.f, z2 = f.z + f.w / 2 + 3, hx = clamp(this.x - T.cx(this.z), f.lx0, f.lx1);
-        this.bail('Crevasse!');
+        this.bail(f.lava ? 'Lava!' : 'Crevasse!');
         this.x = T.cx(z2) + hx; this.z = z2; this.y = W.rideY(this.x, this.z); this.gvy = 0;
         this.heading = T.fallYaw(z2);
         const v = Math.min(this.speed, 5);
