@@ -1,4 +1,5 @@
 import { isCustomId, levels } from './levels';
+import { CUPS, cupOf, type CupDef } from '../world/courses';
 import type { CourseDef, EventDef } from '../world/types';
 import type { RunResult } from './run';
 import { encodeGhost, totalStars, type SaveData } from './save';
@@ -15,7 +16,14 @@ export interface Reward {
 
 export const COIN = { finish: 10, fail: 3, perStar: 25, perFlake: 2, secret: 50, perGap: 20, scoreDiv: 250, scoreCap: 120 } as const;
 
-export const isUnlocked = (save: SaveData, c: CourseDef): boolean => !!save.admin?.unlockAll || isCustomId(c.id) || totalStars(save) >= c.unlock;
+/** A cup that must be finished before this one (or this course) opens, or null if nothing stands in the way. */
+export function cupLock(save: SaveData, cup: CupDef | null): CupDef | null {
+  if (!cup?.requires || save.admin?.unlockAll || save.cups?.[cup.requires]) return null;
+  return CUPS.find(c => c.id === cup.requires) ?? null;
+}
+
+export const isUnlocked = (save: SaveData, c: CourseDef): boolean =>
+  !!save.admin?.unlockAll || isCustomId(c.id) || (totalStars(save) >= c.unlock && !cupLock(save, cupOf(c.id)));
 
 export function better(a: number, b: number | undefined, higher: boolean): boolean {
   if (b === undefined) return true;

@@ -19,8 +19,8 @@ export const nextRating = (rating: number, place: number, n: number): number =>
  * Five regulars matched to your rating. Everyone rides your skis, so the only difference between you
  * and them is how well each of you skis and how you use your items.
  */
-export function matchRivals(rating: number, ski: string, seed: number): RivalDef[] {
-  const c = ratingSkill(rating), rnd = makeRng(seed * 131 + 7);
+export function matchRivals(rating: number, ski: string, seed: number, level = 0): RivalDef[] {
+  const c = ratingSkill(rating) + level, rnd = makeRng(seed * 131 + 7);
   const roster = [RIVALS.pip, RIVALS.juno, RIVALS.mika, RIVALS.bram, RIVALS.sasha];
   const spread = [-0.08, -0.04, 0, 0.04, 0.08], risk = [0.2, 0.7, 0.4, 0.8, 0.5];
   return roster.map((r, i) => ({ ...r, ski, risk: risk[i], skill: clamp(c + spread[i] + (rnd() - 0.5) * 0.03, 0.25, 0.99) }));
@@ -41,7 +41,7 @@ export interface CupRun {
 export function startCup(id: string, rating: number, ski: string, seed: number): CupRun | null {
   const def = CUPS.find(c => c.id === id);
   if (!def || !def.races.every(r => findEvent(r))) return null;
-  const rivals = matchRivals(rating, ski, seed);
+  const rivals = matchRivals(rating, ski, seed, def.level ?? 0);
   const names = ['You', ...rivals.map(r => r.name)];
   return { def, i: 0, rivals, names, points: names.map(() => 0), last: names.map(() => 0), ratingStart: rating };
 }

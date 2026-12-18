@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { cupDone, cupPlace, cupRace, cupTable, matchRivals, nextRating, POINTS, ratingSkill, scoreRace, startCup } from '../src/game/cup';
-import { CUPS } from '../src/world/courses';
+import { COURSES, CUPS } from '../src/world/courses';
+import { cupLock, isUnlocked } from '../src/game/progress';
+import { defaultSave } from '../src/game/save';
 
 describe('cups', () => {
   it('every cup is four real power races', () => {
@@ -36,5 +38,15 @@ describe('cups', () => {
     expect(nextRating(1000, 1, 6)).toBeGreaterThan(1000);
     expect(nextRating(1000, 6, 6)).toBeLessThan(1000);
     expect(nextRating(1000, 1, 6) - 1000).toBe(1000 - nextRating(1000, 6, 6));
+  });
+
+  it('later cups and their mountains open when the cup before is finished', () => {
+    const s = defaultSave(), aurora = CUPS.find(c => c.requires)!, neon = COURSES.find(c => c.id === 'neon')!;
+    expect(cupLock(s, aurora)?.id).toBe(aurora.requires);
+    expect(isUnlocked(s, neon)).toBe(false);
+    s.cups[aurora.requires!] = 4;
+    expect(cupLock(s, aurora)).toBeNull();
+    expect(isUnlocked(s, neon)).toBe(true);
+    expect(matchRivals(1000, 'rental', 1, aurora.level)[2].skill).toBeGreaterThan(matchRivals(1000, 'rental', 1)[2].skill);
   });
 });

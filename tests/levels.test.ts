@@ -42,7 +42,7 @@ describe('levels', () => {
       zones: [{ z: 9e9, name: 5 }], theme: 'nowhere',
     };
     const def = normalize(junk);
-    expect(def.length).toBeLessThanOrEqual(4000);
+    expect(def.length).toBeLessThanOrEqual(5000);
     expect(def.pisteW).toBeGreaterThanOrEqual(10);
     expect(def.kickers.length).toBe(2);
     expect(def.events.map(e => e.kind)).toEqual(['race', 'power']);

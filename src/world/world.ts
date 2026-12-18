@@ -202,7 +202,7 @@ export class World {
     for (const ev of d.events) for (const z of ev.kind === 'power' ? this.boxRows(ev) : []) for (const b of this.boxSpots(z)) C.push({ x: b.x, z: b.z, r: 3.5 });
     for (const f of d.features) {
       if (f.kind === 'lake') C.push({ x: T.cx(f.z) + f.lx, z: f.z, r: f.r + 7 });
-      if (f.kind === 'gully') for (let z = f.z0 - 16; z <= f.z1 + 16; z += 5) C.push({ x: T.cx(z) + f.lx, z, r: f.w + 6 });
+      if (f.kind === 'gully') for (let z = f.z0 - 16; z <= f.z1 + 16; z += 5) C.push({ x: T.cx(z) + f.lx, z, r: f.w + 11 });
       // Cliff landings: whatever line you take off the edge, the run-out is free of trees.
       if (f.kind === 'cliff') for (let z = f.z + 4; z <= f.z + 64; z += 5) for (let lx = f.lx0; lx <= f.lx1; lx += 6) C.push({ x: T.cx(z) + lx, z, r: 5 });
     }

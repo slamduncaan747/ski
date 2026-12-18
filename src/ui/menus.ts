@@ -1,10 +1,10 @@
 import { fmtInt } from '../core/math';
 import { HATS, JACKETS, SKIS } from '../game/gear';
-import { isUnlocked, type Reward } from '../game/progress';
+import { cupLock, isUnlocked, type Reward } from '../game/progress';
 import type { RunResult } from '../game/run';
 import { totalStars, type SaveData, type Settings } from '../game/save';
 import { isCustomId, levels } from '../game/levels';
-import { ALL_EVENTS, CUPS, findEvent, MAX_STARS } from '../world/courses';
+import { ALL_EVENTS, CUPS, cupOf, findEvent, MAX_STARS } from '../world/courses';
 import { ratingSkill } from '../game/cup';
 import type { CourseDef, EventDef } from '../world/types';
 import { esc, fmtMetric, fmtTarget, hex, KIND_GOAL, KIND_ICON, KIND_LABEL, starHtml } from './format';
@@ -43,6 +43,8 @@ export interface CupResult {
   rows: { name: string; pts: number; last: number; you: boolean }[];
   rating: number;
   delta: number;
+  /** A cup this result just opened. */
+  unlocked?: string;
 }
 
 const ORD = ['', '1st', '2nd', '3rd', '4th', '5th', '6th'];
@@ -130,11 +132,17 @@ export class Menus {
           <h3>🏆 ${esc(cup.name)}</h3><p>${esc(cup.tagline)}</p></div>
         <div class="list"><ol class="races">${races}</ol>
           <div class="sub cupInfo">Rating ${s.rating} · rivals ride your skis at level ${lvl}</div></div>`;
-      const go = document.createElement('button'); go.className = 'btn primary cupGo'; go.textContent = 'Race the cup';
-      go.onclick = () => { this.host.click(); this.host.startCup(cup.id); };
-      card.querySelector('.list')!.appendChild(go);
+      const lock = cupLock(s, cup);
+      if (lock) {
+        card.classList.add('locked');
+        card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${esc(lock.name)}</b>Finish the ${esc(lock.name)} to open this cup and its mountains.</div>`);
+      } else {
+        const go = document.createElement('button'); go.className = 'btn primary cupGo'; go.textContent = 'Race the cup';
+        go.onclick = () => { this.host.click(); this.host.startCup(cup.id); };
+        card.querySelector('.list')!.appendChild(go);
+        focusEl ??= go;
+      }
       body.appendChild(card);
-      focusEl ??= go;
     }
     levels.list().forEach((c, ci) => {
       const open = isUnlocked(s, c), th = c.theme;
@@ -146,7 +154,10 @@ export class Menus {
           <span class="cstars">${got} / ${c.events.length * 3} ★</span><span class="grade" style="background:${hex(c.marker)}"></span>
           ${isCustomId(c.id) ? '<span class="ctag">CUSTOM</span>' : levels.isEdited(c.id) ? '<span class="ctag">EDITED</span>' : ''}
           <h3>${esc(c.name)}</h3><p>${esc(c.tagline)}</p></div>`;
-      if (!open) {
+      const cl = cupLock(s, cupOf(c.id));
+      if (!open && cl) {
+        card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${esc(cl.name)}</b>Finish the ${esc(cl.name)} to unlock.</div>`);
+      } else if (!open) {
         card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${c.unlock} ★</b>Earn ${c.unlock - have} more star${c.unlock - have === 1 ? '' : 's'} to unlock.</div>`);
       } else {
         const list = document.createElement('div'); list.className = 'list';
@@ -454,7 +465,8 @@ export class Menus {
     const rewards = reward.lines.map((l, i) => `<div class="r${l.kind ? ' ' + l.kind : ''}" style="animation-delay:${0.4 + i * 0.07}s"><span>${esc(l.label)}</span><span>${l.value}</span></div>`).join('');
     const table = cup ? `<div class="cupTable">${cup.rows.map((t, i) =>
       `<div class="r${t.you ? ' you' : ''}" style="animation-delay:${0.2 + i * 0.06}s"><span>${ORD[i + 1]} · ${esc(t.name)}</span><span>${t.last ? `+${t.last} · ` : ''}<b>${t.pts}</b></span></div>`).join('')}
-      <div class="r rating"><span>Rating</span><span>${cup.rating} (${cup.delta >= 0 ? '+' : ''}${cup.delta})</span></div></div>` : '';
+      <div class="r rating"><span>Rating</span><span>${cup.rating} (${cup.delta >= 0 ? '+' : ''}${cup.delta})</span></div>
+      ${cup.unlocked ? `<div class="r unlock"><span>${esc(cup.unlocked)} unlocked!</span><span>🏆</span></div>` : ''}</div>` : '';
     $('resRows').innerHTML = table + goals + (cup ? '' : stats) + rewards;
     const next = $('resNext'), retry = $('resRetry');
     next.classList.toggle('hidden', !hasNext);

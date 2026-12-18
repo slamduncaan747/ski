@@ -187,7 +187,7 @@ const tuple3 = (x: unknown, lo: number[], hi: number[]): [number, number, number
 export function normalize(raw: unknown, base?: CourseDef): CourseDef {
   const d = isObj(raw) ? raw : {};
   const b = base ?? starter(str(d.id, 'x-level'));
-  const L = num(d.length, b.length, 300, 4000);
+  const L = num(d.length, b.length, 300, 5000);
   const X = 120, Z0 = -150, Z1 = L + 200;
   const lx = (v: unknown, dflt = 0) => num(v, dflt, -X, X);
   const z = (v: unknown, dflt = 0) => num(v, dflt, Z0, Z1);

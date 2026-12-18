@@ -14,12 +14,13 @@ import { hex } from '../ui/format';
 import { Hud } from '../ui/hud';
 import { Editor, type EditorHost } from '../ui/editor';
 import { Menus, type CupResult, type MenuHost } from '../ui/menus';
+import { CUPS } from '../world/courses';
 import type { CourseDef, EventDef } from '../world/types';
 import { World } from '../world/world';
 import { JACKETS, skiById } from './gear';
 import { Input, type Action } from './input';
 import { levels } from './levels';
-import { applyResult, nextEvent } from './progress';
+import { applyResult, cupLock, nextEvent } from './progress';
 import { cupDone, cupPlace, cupRace, cupTable, nextRating, scoreRace, startCup, TROPHY, type CupRun } from './cup';
 import { Run, type RunEvent, type RunTune, type SfxName } from './run';
 import { decodeGhost, defaultSave, GHOST_FIELDS, GHOST_HZ, loadSave, writeSave, type SaveData } from './save';
@@ -174,7 +175,7 @@ export class App implements MenuHost, EditorHost {
   /** Start a cup: the field is matched to your rating and rides your skis for all four races. */
   startCup(id: string): void {
     const c = startCup(id, this.save.rating, this.save.gear.ski, Math.floor(Math.random() * 1e6));
-    if (!c) return;
+    if (!c || cupLock(this.save, c.def)) return;
     this.cup = c;
     const r = cupRace(c);
     this.play(r.course.id, r.event.id);
@@ -403,12 +404,14 @@ export class App implements MenuHost, EditorHost {
     const before = s.rating;
     s.rating = nextRating(s.rating, place, order.length);
     const done = cupDone(c), table = cupTable(c), cp = cupPlace(c);
+    const first = done && !s.cups[c.def.id];
     if (done && (!s.cups[c.def.id] || cp < s.cups[c.def.id])) s.cups[c.def.id] = cp;
+    const opened = first ? CUPS.find(k => k.requires === c.def.id)?.name : undefined;
     this.persist();
     return {
       title: `${c.def.name} · Race ${c.i + 1} of ${c.def.races.length}`, done, place: cp, trophy: done ? TROPHY[cp] ?? '' : '',
       rows: table.map(t => ({ name: t.name, pts: t.pts, last: t.last, you: t.id === 0 })),
-      rating: s.rating, delta: s.rating - before,
+      rating: s.rating, delta: s.rating - before, unlocked: opened,
     };
   }
 

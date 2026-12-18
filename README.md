@@ -1,9 +1,9 @@
 # Alpine Apex
 
 An arcade downhill skiing game for the browser, built with three.js and TypeScript. Carve
-through eleven mountains, from glowing ice caves and a glacier rift to a 2.4 km summit-to-village
-descent, a ski-cross track and a terrain park. Race the Frost Cup (four 2-minute races on points
-against rivals matched to your rating), dodge snowcats and rolling snowballs, hit boost pads,
+through fifteen mountains, from glowing ice caves, a floodlit night race and a red-rock canyon to a
+2.4 km summit-to-village descent, a ski-cross track and a terrain park. Race two cups (four 2-minute
+races each, on points, against rivals matched to your rating), dodge snowcats and rolling snowballs, hit boost pads,
 pick your line at forks, outrun avalanches, push through whiteouts, gamble on one more rotation,
 and spend your winnings on skis and outfits. A built-in admin panel and level editor let you
 change any mountain or build your own.
@@ -76,7 +76,8 @@ between tricks to bank the combo before its timer runs out.
   stumble (some speed and your turbo charge), never a wipeout, so items shake a race up without
   deciding it. Rivals ride the same physics and controls you do, on your skis.
 - **Cups.** Four races back to back, points for every finish (15, 12, 10, 8, 6, 4). Your rating
-  rises when you win and falls when you lose, and sets how sharp the next field rides.
+  rises when you win and falls when you lose, and sets how sharp the next field rides. Finish the
+  Frost Cup to open the Aurora Cup, whose fields ride a little sharper.
 - **Set pieces of the cup mountains.** Ice caves with a luge chute through them, a rock tunnel,
   switchbacks, an alpine village with footbridges and a ski jump, and a glacier rift of crevasses
   you clear with speed or cross on a snow bridge.
@@ -90,6 +91,10 @@ between tricks to bank the combo before its timer runs out.
 | Avalanche Pass | 0 | Frost Cup race 2: switchbacks, a rock tunnel, an avalanche at your heels |
 | Alpine Village | 0 | Frost Cup race 3: two village streets, a chairlift and a ski jump |
 | Glacier Rift | 0 | Frost Cup race 4: crevasses, a luge, a whiteout and a cave |
+| Neon Night | Frost Cup | Aurora Cup race 1: a floodlit night race, stadium banks, a crystal cave |
+| Timber Mill | Frost Cup | Aurora Cup race 2: a narrow fir trail, the sawmill's log slides, the log flume |
+| Canyon Drop | Frost Cup | Aurora Cup race 3: three ledges, a half-pipe wash, the Keyhole, a slot canyon |
+| Sky Ridge | Frost Cup | Aurora Cup final: a knife ridge, a cornice, a frozen lake and a ski jump |
 | The Long Way Down | 1 | Summit-to-village race, rivals, Summit Showdown power race, big-mountain freestyle, village slalom |
 | Pinecrest Glades | 3 | Time trial against your ghost, rivals race, giant slalom |
 | Thunder Cross | 5 | Thunder Cup power race, ski-cross heat, time trial |

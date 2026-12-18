@@ -62,8 +62,10 @@ try {
     await page.click('#resMap');
     await page.waitForSelector('#map:not(.hidden)');
     const cards = await page.locator('.course:not(.cup)').count();
-    if (cards !== 11) throw new Error(`expected 11 courses, saw ${cards}`);
-    if (await page.locator('.course.cup').count() !== 1) throw new Error('expected the Frost Cup card');
+    if (cards !== 15) throw new Error(`expected 15 courses, saw ${cards}`);
+    if (await page.locator('.course.cup').count() !== 2) throw new Error('expected two cup cards');
+    // The Aurora Cup and its mountains wait for the Frost Cup.
+    if (await page.locator('.course.cup.locked').count() !== 1) throw new Error('expected the Aurora Cup to be locked');
     // The cup's four mountains are open from the start; the lesson's star opens no more yet.
     const open = await page.locator('.course:not(.locked):not(.cup)').count();
     if (open < 5) throw new Error(`expected the lesson and the cup mountains open, ${open} course(s) open`);
@@ -71,7 +73,7 @@ try {
   });
   await step('races the first cup race and scores it', async () => {
     await page.evaluate(() => { window.__app.autopilotOn = true; window.__app.timeScale = 8; });
-    await page.click('.cupGo');
+    await page.click('.course.cup:not(.locked) .cupGo');
     await page.waitForFunction(() => window.__app.mode === 'play' && !!window.__app.cup, null, { timeout: 30000 });
     const field = await page.evaluate(() => window.__app.run.racers.map(r => r.skier.stats.speed));
     if (field.length !== 6 || new Set(field).size !== 1) throw new Error(`expected six racers on the same skis, got ${field}`);
