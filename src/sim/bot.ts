@@ -4,7 +4,6 @@ import { Thumb } from './control';
 import { G_AIR, PUMP, turnRateAt, type Skier, type SkierInput } from './skier';
 
 /** Widest line across the slope (radians off the fall line) a rider is comfortable carving at this speed. */
-const reach = (v: number): number => lerp(1.05, 0.58, clamp((v - 8) / 26, 0, 1));
 
 export interface BotOpts {
   /** 0..1: line precision and how often it tucks. */
@@ -51,6 +50,8 @@ export class Bot {
   private buf: ReturnType<World['near']> = [];
   private thumb: Thumb;
   private readonly react: number;
+  /** Where the line must pass next (a gate, a token, the kicker under one), for the speed check. */
+  private aim: { x: number; z: number; w: number } | null = null;
   /** Seconds left on a nervous dab of the brakes. */
   private check = 0;
   readonly input: SkierInput = { steer: 0, up: false, down: false, jump: false, grab: false };
@@ -155,13 +156,16 @@ export class Bot {
     const comfort = this.opts.skill >= 0.97 ? Infinity : 16 + this.opts.skill * 28;
     if (this.check > 0) { this.check -= dt; I.down = true; }
     else if (v > comfort && !jump && this.rnd() < dt * 1.5) this.check = 0.25 + this.rnd() * 0.25;
-    // Gates: check speed when the next one is further across than the skis can carve at this speed.
-    const gate = this.opts.gates?.find(g => !g.passed && !g.missed && g.z > s.z + 1);
+    // Gates and tokens: check speed when the next one is further across than the skis can carve at this speed.
+    const gate = this.aim && this.aim.z > s.z + 1 ? this.aim : null;
     if (gate && !jump) {
       const dz = gate.z - s.z, dx = Math.abs(gate.x - s.x) - gate.w * 0.3;
       if (dz < 40 && dx > 0) {
-        const need = Math.atan2(dx, dz) + Math.abs(wrapAngle(s.heading - W.terrain.fallYaw(s.z))) * 0.5;
-        if (need > reach(v) * (0.62 + 0.18 * this.opts.skill) && v > 14) I.down = true;
+        // How far across the skis can get by then at this speed: drift on the current heading, plus a
+        // constant-rate turn toward the gate (offset = w·dz²/2v). Short of it, scrub speed now.
+        const side = Math.sign(gate.x - s.x), drift = Math.sin(wrapAngle(s.heading - W.terrain.fallYaw(s.z))) * side * dz;
+        const can = drift + (turnRateAt(v) * s.stats.turn * dz * dz) / (2 * v);
+        if (dx > can * (0.55 + 0.25 * this.opts.skill) && v > 12) I.down = true;
       }
     }
     // Corners: if the run ahead bends tighter than the skis can turn at this speed, scrub speed first
@@ -173,6 +177,11 @@ export class Bot {
         const d1 = (x2 - x0) / (2 * e), k = Math.abs(x2 - 2 * x1 + x0) / (e * e) / (1 + d1 * d1) ** 1.5;
         if (v * k > avail) { I.down = true; break; }
       }
+    }
+    // Edge guard: about to run off the side of the piste at speed, scrub it (a power-slide turns harder too).
+    if (!jump && v > 15 && !I.down) {
+      const t = 0.3 + v * 0.012, px = s.x + s.vx * t, pz = s.z + s.vz * t;
+      if (W.terrain.pisteDist(px, pz) > -1.5 && Math.sign(W.terrain.cx(pz) - px) === Math.sign(steer || 1)) I.down = true;
     }
     // Loading a jump takes both thumbs, so a thumb-driven rider can't carve while crouched.
     if (this.opts.analog) I.steer = steer;
@@ -186,11 +195,13 @@ export class Bot {
     const W = this.world, T = W.terrain, zA = s.z + L, half = W.def.pisteW;
     let desired = T.cx(zA) + this.opts.line * half * 0.55;
     const gate = this.opts.gates?.find(g => !g.passed && !g.missed && g.z > s.z + 1);
+    this.aim = gate ? { x: gate.x, z: gate.z, w: gate.w } : null;
     if (gate && gate.z - s.z < 45) {
       // Aim for the gate centre, shading towards the inside of the next turn.
       const nxt = this.opts.gates!.find(g => g.i === gate.i + 1);
       desired = gate.x + (nxt ? Math.sign(nxt.x - gate.x) * gate.w * 0.12 : 0);
-      if (gate.z - s.z > L) desired = s.x + (desired - s.x) * (L / (gate.z - s.z));
+      // Steering aims at a point L ahead: scale the offset so the line through it crosses the gate itself.
+      desired = s.x + (desired - s.x) * Math.min(2.5, L / Math.max(6, gate.z - s.z));
     }
     let chasing = false;
     if (!gate && this.opts.pickups) {
@@ -203,11 +214,14 @@ export class Bot {
       }
       if (p) {
         chasing = true; desired = p.x;
+        let az = p.z, aw = 2.4;
         if (p.y - T.heightAt(p.x, p.z) > 2.4) {
           const k = W.kickers.find(q => q.z < p.z && p.z - q.z < 45 && q.z - s.z > 2 && Math.abs(q.x - p.x) < q.hw + 4);
           const r = W.rails.find(q => Math.abs(q.z - p.z) < q.len / 2 && Math.abs(q.x - p.x) < 2);
-          if (r) desired = r.x; else if (k) desired = k.x;
+          if (r) { desired = r.x; az = r.z - r.len / 2; aw = 1.2; } else if (k) { desired = k.x; az = k.z - k.len / 2; aw = k.hw; }
         }
+        this.aim = { x: desired, z: az, w: aw };
+        desired = s.x + (desired - s.x) * Math.min(1.5, L / Math.max(6, az - s.z));
       }
     }
     if (this.opts.seek && !gate && !chasing) {

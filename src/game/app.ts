@@ -13,13 +13,14 @@ import { NO_INPUT, Skier, type SkierInput } from '../sim/skier';
 import { hex } from '../ui/format';
 import { Hud } from '../ui/hud';
 import { Editor, type EditorHost } from '../ui/editor';
-import { Menus, type MenuHost } from '../ui/menus';
+import { Menus, type CupResult, type MenuHost } from '../ui/menus';
 import type { CourseDef, EventDef } from '../world/types';
 import { World } from '../world/world';
 import { JACKETS, skiById } from './gear';
 import { Input, type Action } from './input';
 import { levels } from './levels';
 import { applyResult, nextEvent } from './progress';
+import { cupDone, cupPlace, cupRace, cupTable, nextRating, scoreRace, startCup, TROPHY, type CupRun } from './cup';
 import { Run, type RunEvent, type RunTune, type SfxName } from './run';
 import { decodeGhost, defaultSave, GHOST_FIELDS, GHOST_HZ, loadSave, writeSave, type SaveData } from './save';
 import type { CoachDevice } from './tutorial';
@@ -56,6 +57,9 @@ export class App implements MenuHost, EditorHost {
   course: CourseDef | null = null;
   view: CourseView | null = null;
   run: Run | null = null;
+  /** The cup being raced, if any: four races back to back on points. */
+  cup: CupRun | null = null;
+  get inCup(): boolean { return !!this.cup; }
   /** Debug/e2e: let a bot drive the player. */
   autopilotOn = false;
   /** Debug/e2e: simulation speed multiplier. */
@@ -162,17 +166,34 @@ export class App implements MenuHost, EditorHost {
   }
 
   restart(): void {
-    if (!this.world || this.mode === 'boot' || this.mode === 'menu') return;
+    if (!this.world || this.mode === 'boot' || this.mode === 'menu' || this.cup) return;
     this.menus.hide();
     this.beginRun(this.lastEvent);
   }
 
+  /** Start a cup: the field is matched to your rating and rides your skis for all four races. */
+  startCup(id: string): void {
+    const c = startCup(id, this.save.rating, this.save.gear.ski, Math.floor(Math.random() * 1e6));
+    if (!c) return;
+    this.cup = c;
+    const r = cupRace(c);
+    this.play(r.course.id, r.event.id);
+  }
+
   next(): void {
+    if (this.cup) {
+      if (cupDone(this.cup)) { this.quit(); return; }
+      this.cup.i++;
+      const r = cupRace(this.cup);
+      this.play(r.course.id, r.event.id);
+      return;
+    }
     const ev = this.lastEvent, n = ev ? nextEvent(this.save, ev.id) : null;
     if (n) this.play(n.course.id, n.event.id); else this.quit();
   }
 
   quit(): void {
+    this.cup = null;
     this.toMenus();
     if (this.testing) { this.testing = null; this.menus.showEditor(); this.editor.shown(); return; }
     this.menus.showMap();
@@ -283,7 +304,8 @@ export class App implements MenuHost, EditorHost {
     const ghostStr = ev?.ghost ? s.ghosts[ev.id] : undefined;
     const A = s.admin, base = skiById(s.gear.ski), auto = this.autopilotOn || A.autopilot || !!this.testing?.bot;
     const tune: RunTune = { god: A.god, rivalPace: A.rivalPace, itemRate: A.itemRate, autoItems: auto };
-    const run = this.run = new Run(w, ev, {
+    const race = this.cup && ev ? { ...ev, rivals: this.cup.rivals } : ev;
+    const run = this.run = new Run(w, race, {
       stats: { ...base, speed: base.speed * A.speed }, ghost: ghostStr ? decodeGhost(ghostStr) : null,
       flakesTaken: new Set(s.flakes), secretFound: s.secrets.includes(w.def.id),
       seed: Math.floor(Math.random() * 1e6), tune,
@@ -364,11 +386,30 @@ export class App implements MenuHost, EditorHost {
     this.mode = 'results';
     const reward = applyResult(this.save, run.course, run.event, r);
     this.persist();
-    const n = run.event && !this.testing ? nextEvent(this.save, run.event.id) : null;
-    document.getElementById('resMap')!.textContent = this.testing ? 'Editor' : 'Map';
+    const n = run.event && !this.testing && !this.cup ? nextEvent(this.save, run.event.id) : null;
+    document.getElementById('resMap')!.textContent = this.testing ? 'Editor' : this.cup ? 'Quit cup' : 'Map';
     this.hud.show(false); this.hud.clearBanner();
     this.audio.setLive(false);
-    this.menus.showResults(r, reward, run.event, run.course, !!n, i => this.audio.star(i));
+    const cup = this.cup ? this.scoreCup(run) : undefined;
+    this.menus.showResults(r, reward, run.event, run.course, !!n || (!!this.cup && !cupDone(this.cup)), i => this.audio.star(i), cup);
+  }
+
+  /** Points for the race just run, your new rating, and at the end of the cup, the trophy. */
+  private scoreCup(run: Run): CupResult {
+    const c = this.cup!, s = this.save;
+    // Racers still on the hill when the race closed are placed by how far down they got.
+    const order = run.standings().map(r => r.id), place = order.indexOf(0) + 1;
+    scoreRace(c, order);
+    const before = s.rating;
+    s.rating = nextRating(s.rating, place, order.length);
+    const done = cupDone(c), table = cupTable(c), cp = cupPlace(c);
+    if (done && (!s.cups[c.def.id] || cp < s.cups[c.def.id])) s.cups[c.def.id] = cp;
+    this.persist();
+    return {
+      title: `${c.def.name} · Race ${c.i + 1} of ${c.def.races.length}`, done, place: cp, trophy: done ? TROPHY[cp] ?? '' : '',
+      rows: table.map(t => ({ name: t.name, pts: t.pts, last: t.last, you: t.id === 0 })),
+      rating: s.rating, delta: s.rating - before,
+    };
   }
 
   // ---------- Input ----------

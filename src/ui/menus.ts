@@ -4,7 +4,8 @@ import { isUnlocked, type Reward } from '../game/progress';
 import type { RunResult } from '../game/run';
 import { totalStars, type SaveData, type Settings } from '../game/save';
 import { isCustomId, levels } from '../game/levels';
-import { ALL_EVENTS, MAX_STARS } from '../world/courses';
+import { ALL_EVENTS, CUPS, findEvent, MAX_STARS } from '../world/courses';
+import { ratingSkill } from '../game/cup';
 import type { CourseDef, EventDef } from '../world/types';
 import { esc, fmtMetric, fmtTarget, hex, KIND_GOAL, KIND_ICON, KIND_LABEL, starHtml } from './format';
 
@@ -27,7 +28,24 @@ export interface MenuHost {
   editLevel(which: string): void;
   /** Esc / back while the level editor is up. */
   editorBack(): void;
+  /** Race a cup: four races back to back, points for every finish. */
+  startCup(id: string): void;
+  readonly inCup: boolean;
 }
+
+/** What the results screen shows after a cup race: the points table and, after the last race, the trophy. */
+export interface CupResult {
+  title: string;
+  done: boolean;
+  /** Your place in the cup table. */
+  place: number;
+  trophy: string;
+  rows: { name: string; pts: number; last: number; you: boolean }[];
+  rating: number;
+  delta: number;
+}
+
+const ORD = ['', '1st', '2nd', '3rd', '4th', '5th', '6th'];
 
 export type Screen = 'title' | 'map' | 'results' | 'editor' | 'none';
 
@@ -102,6 +120,22 @@ export class Menus {
     const body = $('mapBody');
     body.innerHTML = '';
     let focusEl: HTMLElement | null = null;
+    for (const cup of CUPS) {
+      const card = document.createElement('section');
+      card.className = 'course cup';
+      const best = s.cups[cup.id], lvl = Math.round(ratingSkill(s.rating) * 100);
+      const races = cup.races.map((id, i) => `<li><b>${i + 1}</b>${esc(findEvent(id)?.course.name ?? id)}</li>`).join('');
+      card.innerHTML = `<div class="hero" style="background:linear-gradient(170deg, ${cup.color}, #0d2a52)">
+          <span class="cstars">${best ? `Best: ${['', '🏆 Gold', '🥈 Silver', '🥉 Bronze'][best] ?? ORD[best]}` : 'Not raced yet'}</span>
+          <h3>🏆 ${esc(cup.name)}</h3><p>${esc(cup.tagline)}</p></div>
+        <div class="list"><ol class="races">${races}</ol>
+          <div class="sub cupInfo">Rating ${s.rating} · rivals ride your skis at level ${lvl}</div></div>`;
+      const go = document.createElement('button'); go.className = 'btn primary cupGo'; go.textContent = 'Race the cup';
+      go.onclick = () => { this.host.click(); this.host.startCup(cup.id); };
+      card.querySelector('.list')!.appendChild(go);
+      body.appendChild(card);
+      focusEl ??= go;
+    }
     levels.list().forEach((c, ci) => {
       const open = isUnlocked(s, c), th = c.theme;
       const got = c.events.reduce((n, e) => n + (s.stars[e.id] ?? 0), 0);
@@ -214,10 +248,10 @@ export class Menus {
   openPause(): void {
     const body = `<div class="menuCol">
       <button class="btn primary" data-a="resume">Resume</button>
-      <button class="btn" data-a="restart">Restart <kbd>R</kbd></button>
+      ${this.host.inCup ? '' : '<button class="btn" data-a="restart">Restart <kbd>R</kbd></button>'}
       <button class="btn" data-a="settings">Settings</button>
       <button class="btn" data-a="controls">How to play</button>
-      <button class="btn" data-a="quit">Quit to map</button></div>`;
+      <button class="btn" data-a="quit">${this.host.inCup ? 'Quit cup' : 'Quit to map'}</button></div>`;
     this.openPanel('pause', 'Paused', body, [], () => this.host.resume());
     const act: Record<string, () => void> = {
       resume: () => this.host.resume(), restart: () => this.host.restart(),
@@ -395,11 +429,11 @@ export class Menus {
   }
 
   // ---------- Results ----------
-  showResults(r: RunResult, reward: Reward, event: EventDef | null, course: CourseDef, hasNext: boolean, star: (i: number) => void): void {
+  showResults(r: RunResult, reward: Reward, event: EventDef | null, course: CourseDef, hasNext: boolean, star: (i: number) => void, cup?: CupResult): void {
     this.closePanel();
-    $('resEvent').textContent = event ? `${course.name} · ${event.name}` : `${course.name} · Free ride`;
+    $('resEvent').textContent = cup ? `${cup.title} · ${course.name}` : event ? `${course.name} · ${event.name}` : `${course.name} · Free ride`;
     const head = $('resHead');
-    head.textContent = r.headline;
+    head.textContent = cup?.done ? `${cup.trophy || '🏁'} ${ORD[cup.place]} in the ${cup.title.split(' · ')[0]}` : r.headline;
     head.classList.toggle('fail', r.failed);
     $('resDetail').innerHTML = esc(r.detail) + (reward.personalBest ? '<span class="pb">NEW BEST</span>' : '');
     const st = $('resStars');
@@ -418,13 +452,18 @@ export class Menus {
       r.items ? `<div class="r"><span>Power-ups fired · hits landed · taken</span><span>${r.items.fired} · ${r.items.landed} · ${r.items.taken}</span></div>` : '',
     ].join('');
     const rewards = reward.lines.map((l, i) => `<div class="r${l.kind ? ' ' + l.kind : ''}" style="animation-delay:${0.4 + i * 0.07}s"><span>${esc(l.label)}</span><span>${l.value}</span></div>`).join('');
-    $('resRows').innerHTML = goals + stats + rewards;
+    const table = cup ? `<div class="cupTable">${cup.rows.map((t, i) =>
+      `<div class="r${t.you ? ' you' : ''}" style="animation-delay:${0.2 + i * 0.06}s"><span>${ORD[i + 1]} · ${esc(t.name)}</span><span>${t.last ? `+${t.last} · ` : ''}<b>${t.pts}</b></span></div>`).join('')}
+      <div class="r rating"><span>Rating</span><span>${cup.rating} (${cup.delta >= 0 ? '+' : ''}${cup.delta})</span></div></div>` : '';
+    $('resRows').innerHTML = table + goals + (cup ? '' : stats) + rewards;
     const next = $('resNext'), retry = $('resRetry');
     next.classList.toggle('hidden', !hasNext);
-    const nextPrimary = hasNext && !r.failed && r.stars > 0;
+    next.textContent = cup ? 'Next race ›' : 'Next ›';
+    retry.classList.toggle('hidden', !!cup);
+    const nextPrimary = hasNext && (!!cup || (!r.failed && r.stars > 0));
     next.classList.toggle('primary', nextPrimary);
     retry.classList.toggle('primary', !nextPrimary);
     this.setScreen('results');
-    (nextPrimary ? next : retry).focus({ preventScroll: true });
+    (nextPrimary ? next : cup ? $('resMap') : retry).focus({ preventScroll: true });
   }
 }

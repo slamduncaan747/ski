@@ -404,6 +404,12 @@ export class Run {
         this.sfx('crash'); this.emit({ k: 'shake', a: 1 }); this.crashes++;
         this.emit({ k: 'fx', type: 'bail', x: p.x, y: p.y, z: p.z, who: 0 });
         break;
+      case 'hit':
+        // Items stumble you: the combo goes, the callout and the hit fx come from the power note.
+        if (C.active) this.say('Combo lost', 'bad');
+        C.drop(); this.nearChain = 0;
+        this.sfx('crash'); this.emit({ k: 'shake', a: 0.6 });
+        break;
       case 'grindStart':
         this.say(e.kind === 'box' ? 'Box slide' : e.kind === 'log' ? 'Log slide' : 'Rail grind', 'info');
         this.sfx('grab');

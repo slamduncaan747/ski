@@ -1,8 +1,9 @@
 # Alpine Apex
 
 An arcade downhill skiing game for the browser, built with three.js and TypeScript. Carve
-through seven mountains, from a 2.4 km summit-to-village descent to a ski-cross track and a
-terrain park. Race rivals in power-up races, dodge snowcats and rolling snowballs, hit boost pads,
+through eleven mountains, from glowing ice caves and a glacier rift to a 2.4 km summit-to-village
+descent, a ski-cross track and a terrain park. Race the Frost Cup (four 2-minute races on points
+against rivals matched to your rating), dodge snowcats and rolling snowballs, hit boost pads,
 pick your line at forks, outrun avalanches, push through whiteouts, gamble on one more rotation,
 and spend your winnings on skis and outfits. A built-in admin panel and level editor let you
 change any mountain or build your own.
@@ -33,8 +34,9 @@ are relative, so it runs from any static host or sub-folder.
 | Pause | Esc or P | Start | ❚❚ |
 | Camera | C | Back | |
 
-On touch screens every input is a hold. Steering aims the skis: hands off runs them straight down
-the fall line in a tuck, and holding a side carves across the hill, further the longer you hold.
+On touch screens every input is a hold. Steering is a turn rate: hold a side and the skis keep
+turning that way, harder at low speed; let go and they hold the line, then drift back down the hill.
+Run straight and you tuck by yourself.
 Holding both sides for a beat loads a jump; lifting either thumb pops it, and a quick switch from
 one side to the other never jumps by accident. In the air the skier straightens up the moment you
 let go, so every rotation is a bet against the landing. Settings → Touch switches to the classic
@@ -46,8 +48,11 @@ between tricks to bank the combo before its timer runs out.
 
 ### What makes a run
 
-- **Carve rhythm.** Switching edges at the right moment (not too twitchy, not too lazy) pumps
-  speed and builds a rhythm streak; holding one edge too long chatters and scrubs speed.
+- **Turbo carves.** Hold one deep, clean carve through a corner and sparks build under your skis:
+  blue, then orange. Straighten out (or switch edges) to fire a turbo; orange is the big one.
+  Skidding, braking or a lazy half-turn loses the charge.
+- **Rocket start.** Crouch (hold both) through the countdown and let go right on GO.
+- **Pump the rollers.** Crouch over a crest and let go as you drop down its back side for a burst.
 - **Snow.** Groomed piste grips. Ice is fast but slides wide and scrapes. Powder off the piste
   bogs you down under a heavy spray.
 - **Close calls.** Skimming a tree or rock triggers a slow-motion flash and a chime, a speed
@@ -67,13 +72,24 @@ between tricks to bank the combo before its timer runs out.
   hurdle bonus. Berms bank the turns on the ski-cross track and whoops send you airborne.
 - **Power races.** Ski through rainbow **?** boxes to roll an item, then swipe up (E on a
   keyboard) to fire it: a rocket boost, a triple rocket, a homing snowball, an ice slick dropped
-  behind you, a shield, or a bomb that lands on the leader. Rivals use them on you too.
+  behind you, a shield, or a bomb that lands on the leader. Rivals use them on you too. A hit is a
+  stumble (some speed and your turbo charge), never a wipeout, so items shake a race up without
+  deciding it. Rivals ride the same physics and controls you do, on your skis.
+- **Cups.** Four races back to back, points for every finish (15, 12, 10, 8, 6, 4). Your rating
+  rises when you win and falls when you lose, and sets how sharp the next field rides.
+- **Set pieces of the cup mountains.** Ice caves with a luge chute through them, a rock tunnel,
+  switchbacks, an alpine village with footbridges and a ski jump, and a glacier rift of crevasses
+  you clear with speed or cross on a snow bridge.
 
 ### The career
 
 | Mountain | Stars to unlock | Events |
 | --- | --- | --- |
 | Bunny Hollow | 0 | Lesson, slalom, snowflake hunt, Bunny Brawl power race |
+| Frostbite Caves | 0 | Frost Cup race 1: two ice caves with luge chutes; power race, time trial |
+| Avalanche Pass | 0 | Frost Cup race 2: switchbacks, a rock tunnel, an avalanche at your heels |
+| Alpine Village | 0 | Frost Cup race 3: two village streets, a chairlift and a ski jump |
+| Glacier Rift | 0 | Frost Cup race 4: crevasses, a luge, a whiteout and a cave |
 | The Long Way Down | 1 | Summit-to-village race, rivals, Summit Showdown power race, big-mountain freestyle, village slalom |
 | Pinecrest Glades | 3 | Time trial against your ghost, rivals race, giant slalom |
 | Thunder Cross | 5 | Thunder Cup power race, ski-cross heat, time trial |

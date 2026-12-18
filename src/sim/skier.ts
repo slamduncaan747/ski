@@ -18,6 +18,7 @@ export type SimEvent =
   | { t: 'takeoff'; ramp: boolean; perfect: boolean; ollie: boolean }
   | { t: 'land'; quality: LandQuality; trick: Trick | null; impact: number; airTime: number; revert: boolean }
   | { t: 'bail'; reason: string; over: boolean }
+  | { t: 'hit'; reason: string }
   | { t: 'grindStart'; kind: Rail['kind'] }
   | { t: 'grindEnd'; trick: Trick }
   | { t: 'grab'; type: GrabType }
@@ -208,15 +209,20 @@ export class Skier {
     this.events.push({ t: 'bail', reason, over });
   }
 
-  /** Struck by a power-up: the shield soaks it up, otherwise you go down. Returns true if it landed. */
+  /**
+   * Struck by a power-up: the shield soaks it up, otherwise you stumble. A short wobble that costs
+   * some speed and your turbo charge, not a wipeout: items shake a race up without deciding it.
+   */
   hit(reason: string): boolean {
     if (this.tumble > 0 || this.invuln > 0) return false;
     if (this.shieldT > 0) { this.shieldT = 0; this.invuln = 0.6; return false; }
     if (this.god) return false;
-    // A spin-out, not a full wipeout: shorter tumble, keep half your speed.
-    this.bail(reason);
-    this.tumble = 0.75; this.vx *= 1.7; this.vz *= 1.7;
-    this.rocketT = 0;
+    this.tumble = 0.4; this.invuln = 1.4;
+    this.vx *= 0.72; this.vz *= 0.72;
+    this.grinding = null; this.grabType = null; this.crouch = 0.6;
+    this.chargeSide = 0; this.chargeA = 0; this.charge = 0; this.rocketT = 0;
+    this.flow *= 0.8;
+    this.events.push({ t: 'hit', reason });
     return true;
   }
 
@@ -251,7 +257,11 @@ export class Skier {
     }
     if (this.rocketT > 0) this.rocketT = Math.max(0, this.rocketT - dt);
     if (this.shieldT > 0) this.shieldT = Math.max(0, this.shieldT - dt);
-    if (this.tumble > 0) this.tumble = Math.max(0, this.tumble - dt);
+    if (this.tumble > 0) {
+      this.tumble = Math.max(0, this.tumble - dt);
+      // Back in control mid-air: level out rather than land on a half-finished tumble.
+      if (this.tumble === 0 && this.airborne) { this.airSpin = 0; this.airPitch = 0; this.spinV = 0; }
+    }
     if (this.invuln > 0) this.invuln -= dt;
     if (this.flowT > 0) { this.flowT -= dt; if (this.flowT <= 0) { this.flowT = 0; this.flow = 0; } }
     else if (this.flow > 0) this.flow = Math.max(0, this.flow - 0.02 * dt); // the meter slowly drains: keep feeding it

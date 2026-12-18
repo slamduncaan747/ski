@@ -118,17 +118,17 @@ export const AVALANCHE: CourseDef = withPieces({
       blurb: 'Switchbacks, hairpins, an avalanche at your heels. Item boxes on every straight.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.66, 'rental'), risk: 0.3 },
-        { ...rival(RIVALS.juno, 0.72, 'rental'), risk: 0.9 },
-        { ...rival(RIVALS.mika, 0.76, 'rental'), risk: 0.1 },
-        { ...rival(RIVALS.bram, 0.8, 'rental'), risk: 0.7 },
-        { ...rival(RIVALS.sasha, 0.84, 'rental'), risk: 0.5 },
+        { ...rival(RIVALS.pip, 0.46, 'rental'), risk: 0.3 },
+        { ...rival(RIVALS.juno, 0.52, 'rental'), risk: 0.9 },
+        { ...rival(RIVALS.mika, 0.58, 'rental'), risk: 0.1 },
+        { ...rival(RIVALS.bram, 0.64, 'rental'), risk: 0.7 },
+        { ...rival(RIVALS.sasha, 0.7, 'rental'), risk: 0.5 },
       ],
     },
     {
       id: 'pass-race', kind: 'race', name: 'Avalanche Time Trial',
       blurb: 'Slide the hairpins, outrun the slide, beat your ghost.',
-      stars: [180, 160, 150], ghost: true,
+      stars: [160, 130, 117], ghost: true,
     },
   ],
 });

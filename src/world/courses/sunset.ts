@@ -79,7 +79,7 @@ export const SUNSET: CourseDef = {
     {
       id: 'park-tokens', kind: 'collect', name: 'Park Tokens',
       blurb: 'Tokens float over every kicker and rail. Jump, grind and spin to collect them.',
-      stars: [0.45, 0.75, 0.95],
+      stars: [0.33, 0.6, 0.85],
       pickups: [
         { kind: 'arc', lx: -10, z0: 164, z1: 186, n: 3, peak: 3, base: 'lip' },
         { kind: 'arc', lx: -10, z0: 239, z1: 268, n: 3, peak: 4.5, base: 'lip' },

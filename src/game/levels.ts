@@ -221,6 +221,12 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
         };
       }
       case 'berm': return { kind: 'berm', z0: z(x.z0), z1: z(x.z1), side: side(x.side), h: num(x.h, 3.5, 0.5, 7), w: optNum(x.w, 4, 16) };
+      case 'luge': return { kind: 'luge', z0: z(x.z0), z1: z(x.z1), w: num(x.w, 7.5, 3, 20), d: num(x.d, 3, 0.5, 8) };
+      case 'crevasse': {
+        const bridges = arr(x.bridges, v => (Array.isArray(v) && v.length >= 2 ? [lx(v[0]), num(v[1], 2, 0.5, 12)] as [number, number] : null), 6);
+        return { kind: 'crevasse', z: z(x.z), w: num(x.w, 8, 2, 16), d: num(x.d, 6, 1, 20), lx0: lx(x.lx0, -40), lx1: lx(x.lx1, 40), bridges: bridges.length ? bridges : undefined };
+      }
+      case 'tunnel': return { kind: 'tunnel', z0: z(x.z0), z1: z(x.z1), w: num(x.w, 10, 5, 24), h: num(x.h, 9, 4, 20), ice: typeof x.ice === 'boolean' ? x.ice : undefined };
       default: return null;
     }
   };
@@ -286,6 +292,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
     avalanche: isObj(x.avalanche) ? { pace: num(x.avalanche.pace, 0.97, 0.8, 1.1), head: num(x.avalanche.head, 70, 20, 200) } : undefined,
   } : null;
 
+  const path = arr(d.path, x => (Array.isArray(x) && x.length >= 2 ? [num(x[0], 0, Z0, Z1), num(x[1], 0, -400, 400)] as [number, number] : null), 80);
   const center = arr(d.center, x => tuple3(x, [-80, 0.0005, -10], [80, 0.08, 10]), 4);
   const slopes = arr(d.slopes, x => (Array.isArray(x) && x.length >= 2 ? [num(x[0], 0, -300, L + 400), num(x[1], 0.2, -0.2, 0.9)] as [number, number] : null), 40)
     .sort((a, c) => a[0] - c[0]);
@@ -306,6 +313,7 @@ export function normalize(raw: unknown, base?: CourseDef): CourseDef {
     unlock: Math.round(num(d.unlock, b.unlock, 0, 999)), seed: Math.round(num(d.seed, b.seed, 0, 1e6)),
     theme: THEMES[themeName as keyof typeof THEMES], length: L,
     center: center.length ? center : clone(b.center),
+    ...(path.length >= 2 ? { path } : {}),
     slopes: slopes.length >= 2 ? slopes : clone(b.slopes),
     marker: num(d.marker, b.marker, 0, 0xffffff), pisteW: num(d.pisteW, b.pisteW, 10, 45),
     wall: { w: num(wall.w, b.wall.w, 20, 120), amp: num(wall.amp, b.wall.amp, 0, 30), freq: num(wall.freq, b.wall.freq, 0, 0.1), h: optNum(wall.h, 0, 3) },

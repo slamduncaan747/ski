@@ -70,12 +70,14 @@ describe('progression', () => {
   it('unlocks courses as stars accumulate', () => {
     const s = defaultSave();
     expect(isUnlocked(s, COURSES[0])).toBe(true);
-    expect(isUnlocked(s, COURSES[1])).toBe(false);
+    // Cup courses are open from the start; the rest unlock with stars.
+    const locked = COURSES.find(c => c.unlock > 0)!;
+    expect(isUnlocked(s, locked)).toBe(false);
     const bunny = findEvent('bunny-tutorial')!;
     const r = applyResult(s, bunny.course, bunny.event, result({ kind: 'tutorial', stars: 3, metric: 4, higherIsBetter: true }));
     expect(totalStars(s)).toBe(3);
     expect(r.unlockedCourses.map(c => c.id)).toEqual(COURSES.filter(c => c.unlock > 0 && c.unlock <= 3).map(c => c.id));
-    expect(isUnlocked(s, COURSES[1])).toBe(COURSES[1].unlock <= 3);
+    expect(isUnlocked(s, locked)).toBe(locked.unlock <= 3);
   });
 
   it('beating the yeti unlocks the horns', () => {
@@ -90,9 +92,13 @@ describe('progression', () => {
     const s = defaultSave();
     const first = COURSES[0];
     expect(nextEvent(s, first.events[0].id)?.event.id).toBe(first.events[1].id);
+    // After a course's last event comes the next open course (the cup courses are open from the start).
     const last = first.events[first.events.length - 1].id;
-    expect(nextEvent(s, last)).toBeNull();
-    s.stars['x'] = COURSES[1].unlock;
     expect(nextEvent(s, last)?.course.id).toBe(COURSES[1].id);
+    const lastOpen = [...COURSES].reverse().find(c => c.unlock === 0)!, after = COURSES[COURSES.indexOf(lastOpen) + 1];
+    const end = lastOpen.events[lastOpen.events.length - 1].id;
+    expect(nextEvent(s, end)).toBeNull();
+    s.stars['x'] = after.unlock;
+    expect(nextEvent(s, end)?.course.id).toBe(after.id);
   });
 });

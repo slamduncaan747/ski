@@ -327,7 +327,7 @@ export class World {
   /** Rows of item boxes in a power race: the event's own, or one every ~170 m clear of the start and finish. */
   boxRows(ev: EventDef): number[] {
     if (ev.boxes?.length) return ev.boxes;
-    const L = this.def.length, n = Math.max(2, Math.round((L - 260) / 170)), out: number[] = [];
+    const L = this.def.length, n = Math.max(2, Math.round((L - 260) / 330)), out: number[] = [];
     for (let i = 0; i < n; i++) out.push(Math.round(110 + ((L - 260) * i) / Math.max(1, n - 1)));
     return out;
   }

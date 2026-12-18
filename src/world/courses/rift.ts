@@ -116,17 +116,17 @@ export const RIFT: CourseDef = withPieces({
       blurb: 'Crevasses, a luge, a whiteout and a cave. The cup final.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.66, 'rental'), risk: 0.3 },
-        { ...rival(RIVALS.juno, 0.72, 'rental'), risk: 0.9 },
-        { ...rival(RIVALS.mika, 0.76, 'rental'), risk: 0.1 },
-        { ...rival(RIVALS.bram, 0.8, 'rental'), risk: 0.7 },
-        { ...rival(RIVALS.sasha, 0.84, 'rental'), risk: 0.5 },
+        { ...rival(RIVALS.pip, 0.54, 'rental'), risk: 0.3 },
+        { ...rival(RIVALS.juno, 0.6, 'rental'), risk: 0.9 },
+        { ...rival(RIVALS.mika, 0.66, 'rental'), risk: 0.1 },
+        { ...rival(RIVALS.bram, 0.72, 'rental'), risk: 0.7 },
+        { ...rival(RIVALS.sasha, 0.78, 'rental'), risk: 0.5 },
       ],
     },
     {
       id: 'rift-race', kind: 'race', name: 'Rift Time Trial',
       blurb: 'Jump every crevasse, beat your ghost.',
-      stars: [175, 155, 145], ghost: true,
+      stars: [150, 124, 111], ghost: true,
     },
   ],
 });

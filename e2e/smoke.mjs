@@ -61,12 +61,29 @@ try {
   await step('returns to the map', async () => {
     await page.click('#resMap');
     await page.waitForSelector('#map:not(.hidden)');
-    const cards = await page.locator('.course').count();
-    if (cards !== 7) throw new Error(`expected 7 courses, saw ${cards}`);
-    // One star from the lesson opens the flagship mountain.
-    const open = await page.locator('.course:not(.locked)').count();
-    if (open < 2) throw new Error(`expected the summit to unlock after the lesson, ${open} course(s) open`);
+    const cards = await page.locator('.course:not(.cup)').count();
+    if (cards !== 11) throw new Error(`expected 11 courses, saw ${cards}`);
+    if (await page.locator('.course.cup').count() !== 1) throw new Error('expected the Frost Cup card');
+    // The cup's four mountains are open from the start; the lesson's star opens no more yet.
+    const open = await page.locator('.course:not(.locked):not(.cup)').count();
+    if (open < 5) throw new Error(`expected the lesson and the cup mountains open, ${open} course(s) open`);
     await shot('4-map');
+  });
+  await step('races the first cup race and scores it', async () => {
+    await page.evaluate(() => { window.__app.autopilotOn = true; window.__app.timeScale = 8; });
+    await page.click('.cupGo');
+    await page.waitForFunction(() => window.__app.mode === 'play' && !!window.__app.cup, null, { timeout: 30000 });
+    const field = await page.evaluate(() => window.__app.run.racers.map(r => r.skier.stats.speed));
+    if (field.length !== 6 || new Set(field).size !== 1) throw new Error(`expected six racers on the same skis, got ${field}`);
+    await page.waitForFunction(() => window.__app.mode === 'results', null, { timeout: 300000 });
+    await page.waitForTimeout(1200);
+    await shot('4b-cup-results');
+    if (await page.locator('#resRows .cupTable .r').count() !== 7) throw new Error('cup table missing');
+    if (!(await page.isVisible('#resNext')) || await page.isVisible('#resRetry')) throw new Error('cup results should offer Next race, not Retry');
+    await page.click('#resMap');
+    await page.waitForSelector('#map:not(.hidden)');
+    if (await page.evaluate(() => !!window.__app.cup)) throw new Error('quitting should end the cup');
+    await page.evaluate(() => { window.__app.timeScale = 1; });
   });
   await step('pauses and resumes a run', async () => {
     await page.evaluate(() => { window.__app.autopilotOn = false; window.__app.timeScale = 1; window.__app.play('bunny', null); });

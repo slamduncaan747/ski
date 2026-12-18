@@ -112,17 +112,17 @@ export const FROSTBITE: CourseDef = withPieces({
       blurb: 'Six racers, two glowing ice caves, a frozen waterfall. Item boxes in the caves.',
       stars: [3, 2, 1],
       rivals: [
-        { ...rival(RIVALS.pip, 0.66, 'rental'), risk: 0.3 },
-        { ...rival(RIVALS.juno, 0.72, 'rental'), risk: 0.9 },
-        { ...rival(RIVALS.mika, 0.76, 'rental'), risk: 0.1 },
-        { ...rival(RIVALS.bram, 0.8, 'rental'), risk: 0.7 },
-        { ...rival(RIVALS.sasha, 0.84, 'rental'), risk: 0.5 },
+        { ...rival(RIVALS.pip, 0.42, 'rental'), risk: 0.3 },
+        { ...rival(RIVALS.juno, 0.48, 'rental'), risk: 0.9 },
+        { ...rival(RIVALS.mika, 0.54, 'rental'), risk: 0.1 },
+        { ...rival(RIVALS.bram, 0.6, 'rental'), risk: 0.7 },
+        { ...rival(RIVALS.sasha, 0.66, 'rental'), risk: 0.5 },
       ],
     },
     {
       id: 'frost-race', kind: 'race', name: 'Frostbite Time Trial',
       blurb: 'Charge turbos through the luge bends, beat your ghost.',
-      stars: [170, 150, 140], ghost: true,
+      stars: [145, 120, 108], ghost: true,
     },
   ],
 });

@@ -79,7 +79,7 @@ export const BUNNY: CourseDef = {
     {
       id: 'bunny-collect', kind: 'collect', name: 'Snowflake Sweep',
       blurb: 'Grab the glowing tokens scattered across the hollow, over jumps and off the trail.',
-      stars: [0.45, 0.75, 0.95],
+      stars: [0.33, 0.6, 0.85],
       pickups: [
         { kind: 'line', lx0: -18, z0: 50, lx1: -4, z1: 130, n: 5 },
         { kind: 'arc', lx: 6, z0: 234, z1: 258, n: 3, peak: 3, base: 'lip' },

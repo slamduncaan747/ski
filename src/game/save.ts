@@ -52,6 +52,10 @@ export interface SaveData {
   /** Course-layout revision the bests and ghosts were set on; older ones are cleared on load. */
   content: number;
   admin: AdminSettings;
+  /** Matchmaking rating: sets how sharp your cup rivals ride. */
+  rating: number;
+  /** cupId -> best final place (1 = gold trophy). */
+  cups: Record<string, number>;
 }
 
 export const SAVE_KEY = 'alpine-apex-v2';
@@ -70,6 +74,8 @@ export function defaultSave(): SaveData {
     lastCourse: 'bunny',
     content: CONTENT,
     admin: defaultAdmin(),
+    rating: 1000,
+    cups: {},
   };
 }
 
@@ -90,6 +96,8 @@ export function loadSave(store: Store | null): SaveData {
       };
       // The old tap-to-skate scheme became hold-to-carve.
       if (s.settings.touch !== 'buttons') s.settings.touch = 'hold';
+      if (typeof s.rating !== 'number' || !Number.isFinite(s.rating)) s.rating = base.rating;
+      if (!s.cups || typeof s.cups !== 'object') s.cups = {};
       if ((d.content ?? 0) < CONTENT) { s.best = {}; s.ghosts = {}; s.content = CONTENT; }
       return s;
     }

@@ -482,7 +482,10 @@ export class CourseView {
         for (let i = 0; i < n; i++) {
           const gm = this.mesh(ice ? gem : lamp, mats[Math.floor(rnd() * mats.length)], cx + (lx - side * rnd() * 0.4) / cs, y + i * 0.5, z + (rnd() - 0.5) * 1.6);
           gm.castShadow = false; gm.receiveShadow = false;
-          if (ice) gm.scale.set(0.5 + rnd() * 0.45, 1.2 + rnd() * 1.8, 0.5 + rnd() * 0.45), gm.rotation.set(rnd() - 0.5, rnd() * 3, side * (0.3 + rnd() * 0.5));
+          if (ice) {
+            gm.scale.set(0.5 + rnd() * 0.45, 1.2 + rnd() * 1.8, 0.5 + rnd() * 0.45);
+            gm.rotation.set(rnd() - 0.5, rnd() * 3, side * (0.3 + rnd() * 0.5));
+          }
         }
       }
       // Portal signs read from the approach.
