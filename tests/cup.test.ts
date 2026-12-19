@@ -1,52 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { cupDone, cupPlace, cupRace, cupTable, matchRivals, nextRating, POINTS, ratingSkill, scoreRace, startCup } from '../src/game/cup';
-import { COURSES, CUPS } from '../src/world/courses';
-import { cupLock, isUnlocked } from '../src/game/progress';
-import { defaultSave } from '../src/game/save';
+import { Cup, POINTS, rateCup, recommendedClass } from '../src/game/cup';
+import { CUP } from '../src/track/tracks';
 
-describe('cups', () => {
-  it('every cup is four real power races', () => {
-    for (const c of CUPS) {
-      const run = startCup(c.id, 1000, 'rental', 1)!;
-      expect(run, c.id).toBeTruthy();
-      expect(c.races).toHaveLength(4);
-      for (let i = 0; i < 4; i++) { run.i = i; expect(cupRace(run).event.kind).toBe('power'); }
-      expect(cupDone(run)).toBe(true);
+describe('cup', () => {
+  it('scores four races and crowns the points leader', () => {
+    const cup = new Cup(CUP.tracks, 'blue', 'mika');
+    expect(cup.grid().at(-1)!.id).toBe('mika');
+    expect(cup.grid().find(g => g.human)!.id).toBe('mika');
+    const order = ['mika', 'pip', 'bjorn', 'koda', 'rex', 'dasher'];
+    for (let i = 0; i < 4; i++) {
+      const res = cup.record(order.map((id, k) => ({ id, time: 100 + k })));
+      expect(res.map(r => r.points)).toEqual(POINTS);
     }
+    expect(cup.done).toBe(true);
+    expect(cup.points.get('mika')).toBe(60);
+    expect(cup.standings()[0].id).toBe('mika');
+    expect(cup.playerRank()).toBe(1);
   });
 
-  it('scores races on points and ranks the table', () => {
-    const run = startCup(CUPS[0].id, 1000, 'rental', 1)!;
-    scoreRace(run, [2, 0, 1, 3, 4, 5]);
-    expect(run.points[2]).toBe(POINTS[0]);
-    expect(cupPlace(run)).toBe(2);
-    scoreRace(run, [0, 1, 3, 4, 5, 2]);
-    expect(run.points[0]).toBe(POINTS[1] + POINTS[0]);
-    expect(cupTable(run)[0].id).toBe(0);
-    expect(cupPlace(run)).toBe(1);
+  it('grids the next race with the leaders at the back', () => {
+    const cup = new Cup(CUP.tracks, 'green', 'pip');
+    cup.record(['rex', 'pip', 'mika', 'koda', 'bjorn', 'dasher'].map(id => ({ id, time: 0 })));
+    const g = cup.grid().map(x => x.id);
+    expect(g[0]).toBe('dasher');
+    expect(g.at(-1)).toBe('rex');
   });
 
-  it('matches rivals to your rating, on your skis', () => {
-    const lo = matchRivals(900, 'twin', 3), hi = matchRivals(1400, 'twin', 3);
-    expect(lo.every(r => r.ski === 'twin' && !r.yeti)).toBe(true);
-    const avg = (rs: typeof lo) => rs.reduce((a, r) => a + r.skill, 0) / rs.length;
-    expect(avg(hi)).toBeGreaterThan(avg(lo) + 0.3);
-    expect(ratingSkill(5000)).toBeLessThanOrEqual(0.97);
-  });
-
-  it('winning raises your rating, losing lowers it', () => {
-    expect(nextRating(1000, 1, 6)).toBeGreaterThan(1000);
-    expect(nextRating(1000, 6, 6)).toBeLessThan(1000);
-    expect(nextRating(1000, 1, 6) - 1000).toBe(1000 - nextRating(1000, 6, 6));
-  });
-
-  it('later cups and their mountains open when the cup before is finished', () => {
-    const s = defaultSave(), aurora = CUPS.find(c => c.requires)!, neon = COURSES.find(c => c.id === 'starroad')!;
-    expect(cupLock(s, aurora)?.id).toBe(aurora.requires);
-    expect(isUnlocked(s, neon)).toBe(false);
-    s.cups[aurora.requires!] = 4;
-    expect(cupLock(s, aurora)).toBeNull();
-    expect(isUnlocked(s, neon)).toBe(true);
-    expect(matchRivals(1000, 'rental', 1, aurora.level)[2].skill).toBeGreaterThan(matchRivals(1000, 'rental', 1)[2].skill);
+  it('moves the rating with results and matches a class to it', () => {
+    expect(rateCup(1000, 'green', 1)).toBeGreaterThan(1000);
+    expect(rateCup(1000, 'black', 6)).toBeLessThan(1000);
+    expect(recommendedClass(1000)).toBe('green');
+    expect(recommendedClass(1150)).toBe('blue');
+    expect(recommendedClass(1400)).toBe('black');
   });
 });

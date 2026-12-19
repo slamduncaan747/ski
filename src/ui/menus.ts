@@ -1,481 +1,236 @@
-import { fmtInt } from '../core/math';
-import { HATS, JACKETS, SKIS } from '../game/gear';
-import { cupLock, isUnlocked, type Reward } from '../game/progress';
-import type { RunResult } from '../game/run';
-import { totalStars, type SaveData, type Settings } from '../game/save';
-import { isCustomId, levels } from '../game/levels';
-import { ALL_EVENTS, CUPS, cupOf, findEvent, MAX_STARS } from '../world/courses';
-import { ratingSkill } from '../game/cup';
-import type { CourseDef, EventDef } from '../world/types';
-import { esc, fmtMetric, fmtTarget, hex, KIND_GOAL, KIND_ICON, KIND_LABEL, starHtml } from './format';
+import { fmtTime } from '../core/math';
+import { CHARS, charById } from '../game/chars';
+import { recommendedClass, type Cup, type RaceResult } from '../game/cup';
+import type { SaveData } from '../game/save';
+import { CLASSES, type ClassId } from '../sim/race';
+import { Track } from '../track/track';
+import { CUP, trackById } from '../track/tracks';
+import { h, ordinal, portrait } from './art';
+import { drawTrack, fitTrack } from './trackMap';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const THEME_BG: Record<string, [string, string]> = {
+  pines: ['#5fb3ff', '#2e8050'], cavern: ['#1b2f6e', '#62e6ff'], canyon: ['#ff9a5a', '#9e472f'], summit: ['#101a40', '#4f3a9e'],
+};
+const CLASS_TXT: Record<ClassId, string> = {
+  green: 'Relaxed rivals. Learn the carve turbo and the jumps.',
+  blue: 'Proper racers who carve, hop and fight for items.',
+  black: 'Rivals take every racing line and every turbo. Bring it.',
+};
 
-export interface MenuHost {
-  readonly save: SaveData;
-  persist(): void;
-  applySettings(): void;
-  play(courseId: string, eventId: string | null): void;
-  resume(): void;
-  restart(): void;
-  quit(): void;
-  next(): void;
-  gearPreview(on: boolean): void;
-  dress(): void;
-  click(): void;
-  resetProgress(): void;
-  /** Open the level editor on a level id, a new level ('new') or the import box ('import'). */
-  editLevel(which: string): void;
-  /** Esc / back while the level editor is up. */
-  editorBack(): void;
-  /** Race a cup: four races back to back, points for every finish. */
-  startCup(id: string): void;
-  readonly inCup: boolean;
-}
-
-/** What the results screen shows after a cup race: the points table and, after the last race, the trophy. */
-export interface CupResult {
-  title: string;
-  done: boolean;
-  /** Your place in the cup table. */
-  place: number;
-  trophy: string;
-  rows: { name: string; pts: number; last: number; you: boolean }[];
-  rating: number;
-  delta: number;
-  /** A cup this result just opened. */
-  unlocked?: string;
-}
-
-const ORD = ['', '1st', '2nd', '3rd', '4th', '5th', '6th'];
-
-export type Screen = 'title' | 'map' | 'results' | 'editor' | 'none';
-
-/** Title, map, results and the modal panels (intro, pause, settings, gear, controls). */
+/** All the menu screens. Each call replaces whatever screen is showing. */
 export class Menus {
-  screen: Screen = 'none';
-  private host: MenuHost;
-  private title = $('title');
-  private map = $('map');
-  private results = $('results');
-  private editor = $('editor');
-  private panel = $<HTMLDialogElement>('panel');
-  private pTitle = $('panelTitle');
-  private pBody = $('panelBody');
-  private pFoot = $('panelFoot');
-  private onBack: (() => void) | null = null;
-  private gearTab: 'skis' | 'hats' | 'jackets' = 'skis';
-  panelKind: string | null = null;
+  readonly el = h('div');
+  private cache = new Map<string, HTMLCanvasElement>();
+  onSound: (() => void) | null = null;
 
-  constructor(host: MenuHost) {
-    this.host = host;
-    this.panel.addEventListener('cancel', e => e.preventDefault());
-    $('tPlay').onclick = () => {
-      host.click();
-      const s = host.save;
-      if (!totalStars(s) && !s.seenIntro) host.play('bunny', 'bunny-tutorial');
-      else this.showMap();
+  constructor(parent: HTMLElement) { this.el.id = 'menu'; parent.append(this.el); }
+
+  clear(): void { this.el.innerHTML = ''; }
+
+  private screen(dim = true): HTMLDivElement {
+    this.clear();
+    const s = h('div', 'screen' + (dim ? ' dim' : ''));
+    this.el.append(s);
+    return s;
+  }
+
+  private btn(label: string, cls: string, fn: () => void): HTMLButtonElement {
+    const b = h('button', 'btn ' + cls, label);
+    b.addEventListener('click', () => { this.onSound?.(); fn(); });
+    return b;
+  }
+
+  loading(text = 'Loading'): void {
+    const s = this.screen();
+    s.append(h('div', 'big loading', text + '…'));
+  }
+
+  title(save: SaveData, play: () => void, settings: () => void, help: () => void): void {
+    const s = this.screen(false);
+    s.style.background = 'linear-gradient(rgba(10,14,30,.15), rgba(10,14,30,.05) 40%, rgba(10,14,30,.55))';
+    s.append(h('div', 'big logo', `Alpine Apex<em>${CUP.name}</em>`));
+    s.append(h('div', 'tagline', 'Kart racing on skis'));
+    const go = this.btn('Play', '', play);
+    go.id = 'playBtn';
+    const best = save.cups[save.cls];
+    s.append(go);
+    const row = h('div', 'row');
+    row.append(this.btn('How to play', 'alt', help), this.btn('Settings', 'alt', settings));
+    s.append(row);
+    if (best) s.append(h('div', 'sub', `Best ${CLASSES[save.cls].name} finish: ${best.place}${ordinal(best.place)} · rating ${save.rating}`));
+  }
+
+  help(back: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', 'How to race'));
+    const p = h('div', 'panel help');
+    p.innerHTML = `
+      <div><b>Carve for turbo.</b> Hold a turn and sparks build: blue, then orange, then purple. Let go, or flick to the other side, to fire a turbo. Longer carves, bigger turbos.</div>
+      <div><b>Rocket start.</b> Press hop just as the countdown hits <b>1</b>. Too early and you stall.</div>
+      <div><b>Hop and trick.</b> Hop off a kicker or crest and you trick in the air; land it for a speed boost. Hop over gaps!</div>
+      <div><b>Items.</b> Ski through ? boxes. Rockets boost, snowballs fly straight, homing snowballs chase the racer ahead, ice patches drop behind you.</div>
+      <div><b>Phone:</b> hold the left or right half of the screen to carve. Both thumbs at once to hop. Swipe up or tap the item slot to use an item.</div>
+      <div><b>Keys:</b> ← → or A D carve · Space hop · Shift item · Esc pause. Gamepads work too.</div>`;
+    s.append(p, this.btn('Got it', '', back));
+  }
+
+  settings(save: SaveData, change: () => void, back: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', 'Settings'));
+    const p = h('div', 'panel');
+    const slider = (label: string, key: 'music' | 'sfx') => {
+      const l = h('label', '', `<span>${label}</span>`);
+      const r = h('input'); r.type = 'range'; r.min = '0'; r.max = '1'; r.step = '0.05'; r.value = String(save[key]);
+      r.addEventListener('input', () => { save[key] = Number(r.value); change(); });
+      l.append(r); p.append(l);
     };
-    $('tFree').onclick = () => { host.click(); host.play(host.save.lastCourse, null); };
-    $('tGear').onclick = () => { host.click(); this.openGear(); };
-    $('tSettings').onclick = () => { host.click(); this.openSettings(null); };
-    $('tControls').onclick = () => { host.click(); this.openControls(null); };
-    $('tAdmin').onclick = () => { host.click(); this.openAdmin(); };
-    this.map.querySelector<HTMLElement>('[data-back]')!.onclick = () => { host.click(); this.showTitle(); };
-    $('resMap').onclick = () => { host.click(); host.quit(); };
-    $('resRetry').onclick = () => { host.click(); host.restart(); };
-    $('resNext').onclick = () => { host.click(); host.next(); };
+    slider('Music', 'music'); slider('Sound effects', 'sfx');
+    s.append(p, this.btn('Back', '', back));
   }
 
-  get panelOpen(): boolean { return this.panel.open; }
-
-  private setScreen(s: Screen): void {
-    this.screen = s;
-    this.title.classList.toggle('hidden', s !== 'title');
-    this.map.classList.toggle('hidden', s !== 'map');
-    this.results.classList.toggle('hidden', s !== 'results');
-    this.editor.classList.toggle('hidden', s !== 'editor');
-  }
-
-  showEditor(): void { this.closePanel(); this.setScreen('editor'); }
-
-  hide(): void { this.closePanel(); this.setScreen('none'); }
-
-  // ---------- Title ----------
-  showTitle(): void {
-    this.closePanel();
-    const s = this.host.save, stars = totalStars(s);
-    $('tPlaySub').textContent = !stars && !s.seenIntro ? 'FIRST TRACKS' : 'CAREER';
-    $('tStats').innerHTML = [
-      `★ ${stars} / ${MAX_STARS}`, `🪙 ${fmtInt(s.coins)}`, s.flakes.length ? `❄ ${s.flakes.length} snowflakes` : '', s.stats.runs ? `${s.stats.runs} runs` : '',
-    ].filter(Boolean).map(t => `<span>${t}</span>`).join('');
-    this.setScreen('title');
-    $('tPlay').focus({ preventScroll: true });
-  }
-
-  // ---------- Map ----------
-  showMap(): void {
-    this.closePanel();
-    const s = this.host.save, have = totalStars(s);
-    $('mapStars').textContent = `${have}★`;
-    $('mapCoins').textContent = `${fmtInt(s.coins)} 🪙`;
-    const body = $('mapBody');
-    body.innerHTML = '';
-    let focusEl: HTMLElement | null = null;
-    for (const cup of CUPS) {
-      const card = document.createElement('section');
-      card.className = 'course cup';
-      const best = s.cups[cup.id], lvl = Math.round(ratingSkill(s.rating) * 100);
-      const races = cup.races.map((id, i) => `<li><b>${i + 1}</b>${esc(findEvent(id)?.course.name ?? id)}</li>`).join('');
-      card.innerHTML = `<div class="hero" style="background:linear-gradient(170deg, ${cup.color}, #0d2a52)">
-          <span class="cstars">${best ? `Best: ${['', '🏆 Gold', '🥈 Silver', '🥉 Bronze'][best] ?? ORD[best]}` : 'Not raced yet'}</span>
-          <h3>🏆 ${esc(cup.name)}</h3><p>${esc(cup.tagline)}</p></div>
-        <div class="list"><ol class="races">${races}</ol>
-          <div class="sub cupInfo">Rating ${s.rating} · rivals ride your skis at level ${lvl}</div></div>`;
-      const lock = cupLock(s, cup);
-      if (lock) {
-        card.classList.add('locked');
-        card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${esc(lock.name)}</b>Finish the ${esc(lock.name)} to open this cup and its mountains.</div>`);
-      } else {
-        const go = document.createElement('button'); go.className = 'btn primary cupGo'; go.textContent = 'Race the cup';
-        go.onclick = () => { this.host.click(); this.host.startCup(cup.id); };
-        card.querySelector('.list')!.appendChild(go);
-        focusEl ??= go;
-      }
-      body.appendChild(card);
+  classSelect(save: SaveData, pick: (c: ClassId) => void, back: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', 'Pick your class'));
+    s.append(h('div', 'sub', `Your rating: ${save.rating}`));
+    const cards = h('div', 'cards');
+    const rec = recommendedClass(save.rating);
+    for (const id of ['green', 'blue', 'black'] as ClassId[]) {
+      const c = h('button', `card cls-${id}`);
+      c.dataset.cls = id;
+      const best = save.cups[id];
+      c.innerHTML = `${id === rec ? '<span class="tag">MATCHED</span>' : ''}<div class="big" style="color:#141a33;text-shadow:none"><span class="sym ${id}"></span>${CLASSES[id].name}</div>
+        <p>${CLASS_TXT[id]}</p>${best ? `<div class="medal">${best.place <= 3 ? ['🥇', '🥈', '🥉'][best.place - 1] : '🏁'} Best: ${best.place}${ordinal(best.place)}</div>` : ''}`;
+      c.addEventListener('click', () => { this.onSound?.(); pick(id); });
+      cards.append(c);
     }
-    levels.list().forEach((c, ci) => {
-      const open = isUnlocked(s, c), th = c.theme;
-      const got = c.events.reduce((n, e) => n + (s.stars[e.id] ?? 0), 0);
-      const card = document.createElement('section');
-      card.className = 'course' + (open ? '' : ' locked');
-      card.style.animationDelay = `${ci * 0.05}s`;
-      card.innerHTML = `<div class="hero" style="background:linear-gradient(170deg, ${hex(th.skyTop)}, ${hex(th.skyMid)} 55%, ${hex(th.skyHorizon)})">
-          <span class="cstars">${got} / ${c.events.length * 3} ★</span><span class="grade" style="background:${hex(c.marker)}"></span>
-          ${isCustomId(c.id) ? '<span class="ctag">CUSTOM</span>' : levels.isEdited(c.id) ? '<span class="ctag">EDITED</span>' : ''}
-          <h3>${esc(c.name)}</h3><p>${esc(c.tagline)}</p></div>`;
-      const cl = cupLock(s, cupOf(c.id));
-      if (!open && cl) {
-        card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${esc(cl.name)}</b>Finish the ${esc(cl.name)} to unlock.</div>`);
-      } else if (!open) {
-        card.insertAdjacentHTML('beforeend', `<div class="lock"><b>🔒 ${c.unlock} ★</b>Earn ${c.unlock - have} more star${c.unlock - have === 1 ? '' : 's'} to unlock.</div>`);
-      } else {
-        const list = document.createElement('div'); list.className = 'list';
-        for (const ev of c.events) {
-          const b = document.createElement('button'); b.className = 'ev';
-          const best = s.best[ev.id];
-          b.innerHTML = `<span class="ico">${KIND_ICON[ev.kind]}</span><span><div class="nm">${esc(ev.name)}</div>
-            <div class="sub">${KIND_LABEL[ev.kind]}${best !== undefined ? ` · Best ${fmtMetric(ev, best)}` : ''}</div></span>
-            <span class="st">${starHtml(s.stars[ev.id] ?? 0)}</span>`;
-          b.onclick = () => { this.host.click(); this.openIntro(c, ev); };
-          list.appendChild(b);
-          if (!focusEl && c.id === s.lastCourse && (s.stars[ev.id] ?? 0) < 3) focusEl = b;
-        }
-        const fr = document.createElement('button'); fr.className = 'ev free';
-        const fl = c.flakes.length ? ` · ❄ ${s.flakes.filter(f => f.startsWith(c.id + ':')).length} found` : '';
-        fr.innerHTML = `<span class="ico">${KIND_ICON.freeride}</span><span><div class="nm">Free ride</div><div class="sub">No clock. Hunt snowflakes and secrets${fl}${s.secrets.includes(c.id) ? ' · 🥽' : ''}</div></span>`;
-        fr.onclick = () => { this.host.click(); this.host.play(c.id, null); };
-        list.appendChild(fr);
-        card.appendChild(list);
-      }
-      body.appendChild(card);
-      if (c.id === s.lastCourse) requestAnimationFrame(() => card.scrollIntoView({ inline: 'center', block: 'nearest' }));
-    });
-    this.setScreen('map');
-    ((focusEl as HTMLElement | null) ?? body.querySelector<HTMLElement>('.ev'))?.focus({ preventScroll: true });
+    s.append(cards, this.btn('Back', 'alt small', back));
   }
 
-  // ---------- Panels ----------
-  private openPanel(kind: string, title: string, body: string, foot: { label: string; primary?: boolean; fn: () => void }[], back: (() => void) | null, cls = ''): void {
-    this.panelKind = kind;
-    this.panel.className = cls;
-    this.pTitle.textContent = title;
-    this.pBody.innerHTML = body;
-    this.pFoot.innerHTML = '';
-    for (const f of foot) {
-      const b = document.createElement('button');
-      b.className = 'btn' + (f.primary ? ' primary' : '');
-      b.innerHTML = f.label;
-      b.onclick = () => { this.host.click(); f.fn(); };
-      this.pFoot.appendChild(b);
-    }
-    this.pFoot.classList.toggle('hidden', !foot.length);
-    this.onBack = back;
-    if (!this.panel.open) this.panel.showModal();
-    this.pBody.scrollTop = 0;
-    (this.pFoot.querySelector<HTMLElement>('.primary') ?? this.pBody.querySelector<HTMLElement>('button') ?? this.pFoot.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
-  }
-
-  closePanel(): void {
-    if (this.panelKind === 'gear') this.host.gearPreview(false);
-    this.panelKind = null; this.onBack = null;
-    if (this.panel.open) this.panel.close();
-  }
-
-  /** Esc / B button. Returns true if something handled it. */
-  back(): boolean {
-    if (this.panel.open) { const b = this.onBack; if (b) b(); else this.closePanel(); return true; }
-    if (this.screen === 'map') { this.showTitle(); return true; }
-    if (this.screen === 'results') { this.host.quit(); return true; }
-    if (this.screen === 'editor') { this.host.editorBack(); return true; }
-    return false;
-  }
-
-  /** Enter / A button when nothing is focused: press the primary button. */
-  confirm(): void {
-    if (this.screen === 'editor' && !this.panel.open) return;
-    const scope = this.panel.open ? this.panel : this.screen === 'results' ? this.results : this.screen === 'title' ? this.title : this.map;
-    const active = document.activeElement as HTMLElement | null;
-    if (active && active !== document.body && scope.contains(active) && active.tagName === 'BUTTON') { active.click(); return; }
-    scope.querySelector<HTMLElement>('.primary:not(.hidden)')?.click();
-  }
-
-  /** D-pad / arrow-key focus movement through the visible buttons. */
-  nav(dir: 1 | -1): void {
-    if (this.screen === 'editor' && !this.panel.open) return;
-    const scope = this.panel.open ? this.panel : this.screen === 'results' ? this.results : this.screen === 'title' ? this.title : this.map;
-    const items = [...scope.querySelectorAll<HTMLElement>('button:not([disabled]), input')].filter(e => e.offsetParent !== null);
-    if (!items.length) return;
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const n = items[(i + dir + items.length) % items.length] ?? items[0];
-    n.focus(); n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }
-
-  openIntro(c: CourseDef, ev: EventDef): void {
-    const s = this.host.save, have = s.stars[ev.id] ?? 0, best = s.best[ev.id];
-    const targets = ev.stars.map((t, i) => `<div class="${have > i ? 'got' : ''}"><small>${'★'.repeat(i + 1)}</small>${fmtTarget(ev, t)}</div>`).join('');
-    const rivals = ev.rivals?.length ? `<p><b>Racing:</b></p><div class="rivals">${ev.rivals.map(r => `<span><i style="background:${hex(r.jacket)}"></i>${esc(r.name)}</span>`).join('')}</div>` : '';
-    const body = `<div class="intro"><span class="kind">${KIND_ICON[ev.kind]} ${KIND_LABEL[ev.kind].toUpperCase()}</span> <span class="st">${starHtml(have)}</span>
-      <p><b>${esc(ev.blurb)}</b></p><p>${KIND_GOAL[ev.kind]}</p>
-      <div class="targets">${targets}</div>
-      ${best !== undefined ? `<p>Personal best: <b>${fmtMetric(ev, best)}</b>${ev.ghost && s.ghosts[ev.id] ? ' · 👻 ghost ready' : ''}</p>` : ''}
-      ${rivals}</div>`;
-    this.openPanel('intro', ev.name, body, [
-      { label: '‹ Back', fn: () => this.closePanel() },
-      { label: 'START <kbd>Enter</kbd>', primary: true, fn: () => { this.closePanel(); this.host.play(c.id, ev.id); } },
-    ], () => this.closePanel());
-  }
-
-  openPause(): void {
-    const body = `<div class="menuCol">
-      <button class="btn primary" data-a="resume">Resume</button>
-      ${this.host.inCup ? '' : '<button class="btn" data-a="restart">Restart <kbd>R</kbd></button>'}
-      <button class="btn" data-a="settings">Settings</button>
-      <button class="btn" data-a="controls">How to play</button>
-      <button class="btn" data-a="quit">${this.host.inCup ? 'Quit cup' : 'Quit to map'}</button></div>`;
-    this.openPanel('pause', 'Paused', body, [], () => this.host.resume());
-    const act: Record<string, () => void> = {
-      resume: () => this.host.resume(), restart: () => this.host.restart(),
-      settings: () => this.openSettings(() => this.openPause()), controls: () => this.openControls(() => this.openPause()),
-      quit: () => this.host.quit(),
-    };
-    this.pBody.querySelectorAll<HTMLElement>('[data-a]').forEach(b => { b.onclick = () => { this.host.click(); act[b.dataset.a!](); }; });
-  }
-
-  openSettings(back: (() => void) | null): void {
-    const S = this.host.save.settings;
-    const seg = (key: keyof Settings, opts: [string, string][]) =>
-      `<span class="seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(S[key]) === v ? 'on' : ''}">${l}</button>`).join('')}</span>`;
-    const slider = (key: 'master' | 'music' | 'sfx', label: string) =>
-      `<div class="row"><label for="s_${key}">${label}</label><input id="s_${key}" type="range" min="0" max="1" step="0.05" value="${S[key]}" data-k="${key}" /></div>`;
-    const body = `${slider('master', 'Volume')}${slider('music', 'Music')}${slider('sfx', 'Effects')}
-      <div class="row"><label>Camera</label>${seg('cam', [['chase', 'Chase'], ['high', 'High']])}</div>
-      <div class="row"><label>Graphics</label>${seg('quality', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']])}</div>
-      <div class="row"><label>Shake</label>${seg('shake', [['true', 'On'], ['false', 'Off']])}</div>
-      <div class="row"><label>FPS</label>${seg('fps', [['false', 'Hide'], ['true', 'Show']])}</div>
-      <div class="row"><label>Touch</label>${seg('touch', [['hold', 'Hold sides'], ['buttons', 'Buttons']])}</div>
-      <div class="row"><label class="danger">Progress</label><button class="btn small" id="resetBtn">Reset all progress</button></div>`;
-    const done = back ?? (() => this.closePanel());
-    this.openPanel('settings', 'Settings', body, [{ label: 'Done', primary: true, fn: done }], done);
-    this.pBody.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(inp => {
-      inp.oninput = () => { (S as unknown as Record<string, number>)[inp.dataset.k!] = Number(inp.value); this.host.applySettings(); };
-      inp.onchange = () => this.host.persist();
-    });
-    this.pBody.querySelectorAll<HTMLElement>('.seg').forEach(sg => {
-      const k = sg.dataset.k as keyof Settings;
-      sg.querySelectorAll<HTMLElement>('button').forEach(b => {
-        b.onclick = () => {
-          const v = b.dataset.v!;
-          (S as unknown as Record<string, unknown>)[k] = v === 'true' ? true : v === 'false' ? false : v;
-          sg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-          this.host.click(); this.host.applySettings(); this.host.persist();
-        };
+  charSelect(save: SaveData, pick: (id: string) => void, back: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', 'Choose your racer'));
+    const info = h('div', 'sub', charById(save.char).blurb);
+    const grid = h('div', 'chars');
+    let sel = save.char;
+    const go = this.btn('Start cup', '', () => pick(sel));
+    go.id = 'startCup';
+    for (const c of CHARS) {
+      const b = h('button', 'char' + (c.id === sel ? ' sel' : ''));
+      b.dataset.char = c.id;
+      b.style.background = `linear-gradient(160deg, #${c.accent.toString(16).padStart(6, '0')}, #${c.jacket.toString(16).padStart(6, '0')})`;
+      b.innerHTML = `<img src="${portrait(c.id)}" alt=""><div class="nm big">${c.name}</div>`;
+      b.addEventListener('click', () => {
+        this.onSound?.();
+        if (sel === c.id) { pick(sel); return; }
+        sel = c.id;
+        grid.querySelectorAll('.char').forEach(x => x.classList.toggle('sel', (x as HTMLElement).dataset.char === sel));
+        info.textContent = c.blurb;
       });
-    });
-    const rb = $('resetBtn');
-    rb.onclick = () => {
-      if (rb.dataset.armed) { this.host.resetProgress(); rb.textContent = 'Progress reset'; rb.setAttribute('disabled', ''); return; }
-      rb.dataset.armed = '1'; rb.textContent = 'Tap again to confirm';
-    };
-  }
-
-  // ---------- Admin ----------
-  openAdmin(): void {
-    const s = this.host.save, A = s.admin;
-    const tog = (k: 'unlockAll' | 'god' | 'autopilot', label: string, desc: string) =>
-      `<div class="row"><label>${label}<small class="muted" style="display:block;font:600 11px var(--body)">${desc}</small></label><span class="seg" data-k="${k}"><button data-v="1" class="${A[k] ? 'on' : ''}">On</button><button data-v="0" class="${A[k] ? '' : 'on'}">Off</button></span></div>`;
-    const sl = (k: 'speed' | 'rivalPace' | 'itemRate', label: string, min: number, max: number, step: number) =>
-      `<div class="row"><label>${label}</label><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${A[k]}" /><output>${A[k].toFixed(2)}×</output></div>`;
-    const lv = levels.list().map(c => `<div class="lvl"><span class="nm">${esc(c.name)}${isCustomId(c.id) ? '<span class="tag custom">CUSTOM</span>' : levels.isEdited(c.id) ? '<span class="tag">EDITED</span>' : ''}
-      <small>${c.events.length} event${c.events.length === 1 ? '' : 's'} · ${fmtInt(c.length)} m${isCustomId(c.id) ? '' : ` · unlocks at ${c.unlock}★`}</small></span><button class="btn small" data-edit="${c.id}">Edit</button></div>`).join('');
-    const body = `<div class="adm">
-      <h4>Cheats</h4>
-      ${tog('unlockAll', 'Unlock all', 'Every mountain and event')}${tog('god', 'God mode', 'You never wipe out')}${tog('autopilot', 'Autopilot', 'A bot skis for you')}
-      ${sl('speed', 'Your speed', 0.6, 1.8, 0.05)}${sl('rivalPace', 'Rival pace', 0.5, 1.5, 0.05)}${sl('itemRate', 'Item boxes', 0.25, 3, 0.25)}
-      <div class="btns"><button class="btn small" data-a="coins">+1,000 🪙</button><button class="btn small" data-a="stars">Award every ★</button><button class="btn small danger" data-a="reset">Reset progress</button></div>
-      <h4>Level editor</h4>
-      <p class="muted">Edit any mountain or build your own: kickers, rails, boost pads, snowcats, rolling snowballs, berms, whoops, forks, coins and zones. Save, ride it, share it as JSON.</p>
-      ${lv}
-      <div class="btns"><button class="btn small primary" data-a="new">+ New level</button><button class="btn small" data-a="import">Import JSON</button></div>
-      <p class="muted" id="admMsg"></p></div>`;
-    this.openPanel('admin', 'Admin', body, [{ label: 'Done', primary: true, fn: () => { this.closePanel(); if (this.screen === 'title') this.showTitle(); } }], () => this.closePanel(), 'wide');
-    const P = this.pBody, msg = (t: string) => { $('admMsg').textContent = t; };
-    P.querySelectorAll<HTMLElement>('.seg[data-k]').forEach(sg => {
-      const k = sg.dataset.k as 'unlockAll' | 'god' | 'autopilot';
-      sg.querySelectorAll<HTMLElement>('button').forEach(b => {
-        b.onclick = () => {
-          A[k] = b.dataset.v === '1';
-          sg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-          this.host.click(); this.host.persist();
-        };
-      });
-    });
-    P.querySelectorAll<HTMLInputElement>('input[type=range]').forEach(inp => {
-      const k = inp.dataset.k as 'speed' | 'rivalPace' | 'itemRate';
-      inp.oninput = () => { A[k] = Number(inp.value); inp.nextElementSibling!.textContent = `${A[k].toFixed(2)}×`; };
-      inp.onchange = () => this.host.persist();
-    });
-    P.querySelectorAll<HTMLElement>('[data-edit]').forEach(b => { b.onclick = () => { this.host.click(); this.host.editLevel(b.dataset.edit!); }; });
-    const act: Record<string, (b: HTMLElement) => void> = {
-      coins: () => { s.coins += 1000; this.host.persist(); msg(`🪙 ${fmtInt(s.coins)} coins`); },
-      stars: () => { for (const { event } of ALL_EVENTS) s.stars[event.id] = 3; this.host.persist(); msg(`★ ${totalStars(s)} / ${MAX_STARS}: everything unlocked`); },
-      reset: b => {
-        if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to confirm'; return; }
-        this.host.resetProgress(); b.textContent = 'Progress reset'; b.setAttribute('disabled', '');
-      },
-      new: () => this.host.editLevel('new'),
-      import: () => this.host.editLevel('import'),
-    };
-    P.querySelectorAll<HTMLElement>('[data-a]').forEach(b => { b.onclick = () => { this.host.click(); act[b.dataset.a!](b); }; });
-  }
-
-  openControls(back: (() => void) | null): void {
-    const body = `<table class="keys">
-      <tr><td><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></td><td>Carve. In the air: spin</td></tr>
-      <tr><td><kbd>W</kbd> / <kbd>↑</kbd></td><td>Tuck for speed (tap to skate). In the air: front flip</td></tr>
-      <tr><td><kbd>S</kbd> / <kbd>↓</kbd></td><td>Brake; with steer, power-slide. In the air: back flip</td></tr>
-      <tr><td><kbd>Space</kbd></td><td>Hold to crouch, release to pop. Hold through a kicker lip for a perfect pop</td></tr>
-      <tr><td><kbd>Shift</kbd> / <kbd>J</kbd></td><td>Grab (direction picks the grab)</td></tr>
-      <tr><td><kbd>E</kbd> / <kbd>F</kbd></td><td>Fire your power-up (power races)</td></tr>
-      <tr><td><kbd>Q</kbd></td><td>Back to the last safe spot</td></tr>
-      <tr><td><kbd>R</kbd> · <kbd>Esc</kbd> · <kbd>C</kbd></td><td>Restart · pause · camera</td></tr>
-      <tr><td>🎮 Gamepad</td><td>Stick steers, <b>A</b> jump, <b>B</b> power-up, <b>X</b>/<b>RB</b> grab, <b>RT</b> tuck, <b>LT</b> brake, <b>LB</b> reset, <b>Y</b> restart</td></tr>
-      <tr><td>📱 Touch</td><td><b>Hold</b> the left or right side to <b>carve</b> that way: the longer you hold, the further across the hill you carve. <b>Let go</b> and the skis run <b>straight</b> down the fall line in a tuck. Hold <b>both</b> for a beat to load a jump, then <b>lift either thumb</b> to <b>pop</b> (at a kicker's lip for a perfect pop); a quick side switch never jumps. Drag a thumb down to brake, swipe one <b>up</b> to fire your power-up. In the air: press a side to <b>spin</b>, both to <b>backflip</b>, nothing to grab. Each extra rotation multiplies the trick, but let go in time to land! Prefer buttons? Switch <b>Touch</b> in Settings.</td></tr></table>
-      <ul class="tips">
-        <li>Land with your skis pointing downhill. Let go of steering before touchdown for a <b>perfect</b> landing.</li>
-        <li>Tricks, gaps, close calls and carves chain into a <b>combo</b>. Keep it going before the bar runs out.</li>
-        <li>Fill the <b>FLOW</b> meter for a burst of speed and a points multiplier.</li>
-        <li>Brushing a tree costs speed. Hitting one head-on at speed is a wipeout.</li>
-        <li>Each mountain hides snowflakes and a secret. Explore in <b>Free ride</b>.</li></ul>`;
-    const done = back ?? (() => this.closePanel());
-    this.openPanel('controls', 'How to play', body, [{ label: 'Got it', primary: true, fn: done }], done, 'wide');
-  }
-
-  openGear(): void {
-    this.host.gearPreview(true);
-    this.renderGear();
-  }
-
-  private renderGear(): void {
-    const s = this.host.save, stars = totalStars(s), tab = this.gearTab;
-    const tabs = `<div class="tabs">${(['skis', 'hats', 'jackets'] as const).map(t => `<button class="btn small${t === tab ? ' on' : ''}" data-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>`;
-    let grid: string;
-    const bar = (l: string, v: number) => `<span>${l}</span><i><b style="width:${Math.round(((v - 0.9) / 0.4) * 100)}%"></b></i>`;
-    if (tab === 'skis') grid = `<div class="shop">${SKIS.map(k => {
-      const own = s.owned.skis.includes(k.id), eq = s.gear.ski === k.id, locked = !own && stars < k.stars;
-      const price = own ? (eq ? '' : 'Owned · equip') : locked ? `🔒 ${k.stars}★` : `🪙 ${k.price}`;
-      return `<button class="shopItem${eq ? ' eq' : ''}${locked ? ' lock' : ''}" data-ski="${k.id}">
-        <div class="sw" style="background:${hex(k.color)}"></div><div class="nm">${k.name}</div><div class="ds">${k.desc}</div>
-        <div class="bars">${bar('SPD', k.speed)}${bar('TURN', k.turn)}${bar('POP', k.pop)}${bar('SPIN', k.spin)}</div><div class="pr">${price}</div></button>`;
-    }).join('')}</div>`;
-    else if (tab === 'hats') grid = `<div class="shop">${HATS.map(h => {
-      const own = s.owned.hats.includes(h.id), eq = s.gear.hat === h.id, starLock = !!h.stars && stars < h.stars, locked = !own && (starLock || !!h.special);
-      const price = own ? (eq ? '' : 'Owned · equip') : h.special ? `🔒 ${h.special}` : starLock ? `🔒 ${h.stars}★` : `🪙 ${h.price}`;
-      return `<button class="shopItem${eq ? ' eq' : ''}${locked ? ' lock' : ''}" data-hat="${h.id}"><div class="nm">${h.name}</div><div class="ds">${h.desc}</div><div class="pr">${price}</div></button>`;
-    }).join('')}</div>`;
-    else grid = `<div class="swatches">${JACKETS.map((c, i) => `<button data-jacket="${i}" class="${s.gear.jacket === i ? 'on' : ''}" style="background:${hex(c)}" aria-label="Jacket ${i + 1}"></button>`).join('')}</div>`;
-    const body = `<p style="margin:0 0 10px">🪙 <b>${fmtInt(s.coins)}</b> coins · ★ <b>${stars}</b> stars</p>${tabs}${grid}<p id="gearMsg" style="min-height:1.4em;margin:10px 0 0"></p>`;
-    const keep = this.panel.open && this.panelKind === 'gear';
-    const focusKey = keep ? (document.activeElement as HTMLElement | null)?.outerHTML.match(/data-(?:ski|hat|jacket|tab)="[^"]+"/)?.[0] : undefined;
-    this.openPanel('gear', 'Gear', body, [{ label: 'Done', primary: true, fn: () => this.closePanel() }], () => this.closePanel(), 'side');
-    if (focusKey) this.pBody.querySelector<HTMLElement>(`[${focusKey}]`)?.focus({ preventScroll: true });
-    const msg = (t: string) => { $('gearMsg').textContent = t; };
-    this.pBody.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => { b.onclick = () => { this.host.click(); this.gearTab = b.dataset.tab as typeof tab; this.renderGear(); }; });
-    this.pBody.querySelectorAll<HTMLElement>('[data-ski]').forEach(b => {
-      b.onclick = () => {
-        const k = SKIS.find(x => x.id === b.dataset.ski)!;
-        if (!s.owned.skis.includes(k.id)) {
-          if (stars < k.stars) return msg(`Earn ${k.stars} stars to unlock ${k.name}.`);
-          if (s.coins < k.price) return msg(`You need ${k.price - s.coins} more coins.`);
-          s.coins -= k.price; s.owned.skis.push(k.id);
-        }
-        s.gear.ski = k.id; this.host.click(); this.host.persist(); this.host.dress(); this.renderGear();
-      };
-    });
-    this.pBody.querySelectorAll<HTMLElement>('[data-hat]').forEach(b => {
-      b.onclick = () => {
-        const h = HATS.find(x => x.id === b.dataset.hat)!;
-        if (!s.owned.hats.includes(h.id)) {
-          if (h.special) return msg(`${h.name}: ${h.special}.`);
-          if (h.stars && stars < h.stars) return msg(`Earn ${h.stars} stars to unlock the ${h.name}.`);
-          if (s.coins < h.price) return msg(`You need ${h.price - s.coins} more coins.`);
-          s.coins -= h.price; s.owned.hats.push(h.id);
-        }
-        s.gear.hat = h.id; this.host.click(); this.host.persist(); this.host.dress(); this.renderGear();
-      };
-    });
-    this.pBody.querySelectorAll<HTMLElement>('[data-jacket]').forEach(b => {
-      b.onclick = () => { s.gear.jacket = Number(b.dataset.jacket); this.host.click(); this.host.persist(); this.host.dress(); this.renderGear(); };
-    });
-  }
-
-  // ---------- Results ----------
-  showResults(r: RunResult, reward: Reward, event: EventDef | null, course: CourseDef, hasNext: boolean, star: (i: number) => void, cup?: CupResult): void {
-    this.closePanel();
-    $('resEvent').textContent = cup ? `${cup.title} · ${course.name}` : event ? `${course.name} · ${event.name}` : `${course.name} · Free ride`;
-    const head = $('resHead');
-    head.textContent = cup?.done ? `${cup.trophy || '🏁'} ${ORD[cup.place]} in the ${cup.title.split(' · ')[0]}` : r.headline;
-    head.classList.toggle('fail', r.failed);
-    $('resDetail').innerHTML = esc(r.detail) + (reward.personalBest ? '<span class="pb">NEW BEST</span>' : '');
-    const st = $('resStars');
-    st.classList.toggle('hidden', !event);
-    st.innerHTML = starHtml(0);
-    if (event) {
-      const spans = st.querySelectorAll<HTMLElement>('.star');
-      for (let i = 0; i < r.stars; i++) setTimeout(() => { spans[i].classList.add('on'); star(i); }, 350 + i * 260);
+      grid.append(b);
     }
-    const goals = r.goals ? r.goals.map(g => `<div class="r"><span>${g.done ? '✅' : '⬜'} ${esc(g.label)}</span><span></span></div>`).join('') : '';
-    const stats = [
-      r.tricks ? `<div class="r"><span>Tricks landed</span><span>${r.tricks}</span></div>` : '',
-      r.bestCombo ? `<div class="r"><span>Best combo</span><span>${fmtInt(r.bestCombo)}</span></div>` : '',
-      r.gaps.length ? `<div class="r"><span>Gaps</span><span>${r.gaps.length}</span></div>` : '',
-      r.penguins ? `<div class="r"><span>Penguins befriended</span><span>${r.penguins} 🐧</span></div>` : '',
-      r.items ? `<div class="r"><span>Power-ups fired · hits landed · taken</span><span>${r.items.fired} · ${r.items.landed} · ${r.items.taken}</span></div>` : '',
-    ].join('');
-    const rewards = reward.lines.map((l, i) => `<div class="r${l.kind ? ' ' + l.kind : ''}" style="animation-delay:${0.4 + i * 0.07}s"><span>${esc(l.label)}</span><span>${l.value}</span></div>`).join('');
-    const table = cup ? `<div class="cupTable">${cup.rows.map((t, i) =>
-      `<div class="r${t.you ? ' you' : ''}" style="animation-delay:${0.2 + i * 0.06}s"><span>${ORD[i + 1]} · ${esc(t.name)}</span><span>${t.last ? `+${t.last} · ` : ''}<b>${t.pts}</b></span></div>`).join('')}
-      <div class="r rating"><span>Rating</span><span>${cup.rating} (${cup.delta >= 0 ? '+' : ''}${cup.delta})</span></div>
-      ${cup.unlocked ? `<div class="r unlock"><span>${esc(cup.unlocked)} unlocked!</span><span>🏆</span></div>` : ''}</div>` : '';
-    $('resRows').innerHTML = table + goals + (cup ? '' : stats) + rewards;
-    const next = $('resNext'), retry = $('resRetry');
-    next.classList.toggle('hidden', !hasNext);
-    next.textContent = cup ? 'Next race ›' : 'Next ›';
-    retry.classList.toggle('hidden', !!cup);
-    const nextPrimary = hasNext && (!!cup || (!r.failed && r.stars > 0));
-    next.classList.toggle('primary', nextPrimary);
-    retry.classList.toggle('primary', !nextPrimary);
-    this.setScreen('results');
-    (nextPrimary ? next : cup ? $('resMap') : retry).focus({ preventScroll: true });
+    const row = h('div', 'row');
+    row.append(this.btn('Back', 'alt small', back), go);
+    s.append(grid, info, row);
+  }
+
+  private trackArt(id: string, w: number, hgt: number): HTMLCanvasElement {
+    const key = `${id}:${w}x${hgt}`;
+    const hit = this.cache.get(key);
+    if (hit) return hit;
+    const def = trackById(id), t = new Track(def);
+    const c = document.createElement('canvas'); c.width = w; c.height = hgt;
+    const ctx = c.getContext('2d')!;
+    const [a, b] = THEME_BG[def.theme] ?? ['#456', '#123'];
+    const g = ctx.createLinearGradient(0, 0, w, hgt); g.addColorStop(0, a); g.addColorStop(1, b);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, hgt);
+    const f = fitTrack(t, hgt * 0.95, hgt, 26);
+    ctx.save(); ctx.translate(w - hgt * 0.95 - 10, 0);
+    drawTrack(ctx, t, f, 10, '#fff');
+    ctx.restore();
+    this.cache.set(key, c);
+    return c;
+  }
+
+  /** The track card before a race. `ready` turns the button on once the world is built. */
+  trackIntro(cup: Cup, go: () => void): (ready: boolean) => void {
+    const s = this.screen(false);
+    s.style.background = 'linear-gradient(rgba(10,14,30,.55), rgba(10,14,30,.05) 45%, rgba(10,14,30,.6))';
+    s.style.justifyContent = 'flex-end';
+    const def = trackById(cup.trackId);
+    const pips = h('div', 'pips');
+    cup.tracks.forEach((_, i) => pips.append(h('i', i < cup.race ? 'on' : i === cup.race ? 'now' : '')));
+    s.append(h('div', 'big', `${CLASSES[cup.cls].name} · Race ${cup.race + 1} of ${cup.tracks.length}`), pips);
+    const card = h('div', 'trackCard');
+    card.append(this.trackArt(def.id, 560, 250));
+    const info = h('div', 'info', `<div class="big">${def.name}</div><p>${def.blurb}</p>`);
+    card.append(info);
+    s.append(card);
+    const b = this.btn('Loading…', '', go);
+    b.id = 'raceBtn';
+    b.disabled = true; b.style.opacity = '.6';
+    s.append(b);
+    return ready => { b.disabled = !ready; b.style.opacity = ready ? '1' : '.6'; b.textContent = ready ? 'Race!' : 'Loading…'; };
+  }
+
+  results(cup: Cup, res: RaceResult[], next: () => void): void {
+    const s = this.screen();
+    const me = res.find(r => r.id === cup.player)!;
+    s.append(h('h2', 'big', me.place === 1 ? 'You won!' : `You finished ${me.place}${ordinal(me.place)}`));
+    const table = h('div', 'table');
+    res.forEach((r, i) => {
+      const c = charById(r.id);
+      const row = h('div', 'tr' + (r.id === cup.player ? ' me' : ''));
+      row.style.animationDelay = `${i * 0.06}s`;
+      row.innerHTML = `<div class="pl">${r.place}</div><img src="${portrait(r.id)}" alt=""><div class="n">${c.name}</div><div class="t">${fmtTime(r.time)}</div><div class="pts">${cup.points.get(r.id)! - r.points}<span class="gain">+${r.points}</span></div>`;
+      table.append(row);
+    });
+    s.append(table);
+    const b = this.btn(cup.done ? 'Final standings' : 'Standings', '', () => this.standings(cup, next));
+    b.id = 'nextBtn';
+    s.append(b);
+  }
+
+  standings(cup: Cup, next: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', cup.done ? 'Final standings' : `Standings after race ${cup.race}`));
+    const table = h('div', 'table');
+    cup.standings().forEach((r, i) => {
+      const c = charById(r.id);
+      const row = h('div', 'tr' + (r.id === cup.player ? ' me' : ''));
+      row.style.animationDelay = `${i * 0.06}s`;
+      row.innerHTML = `<div class="pl">${i + 1}</div><img src="${portrait(r.id)}" alt=""><div class="n">${c.name}</div><div class="t"></div><div class="pts">${r.points}</div>`;
+      table.append(row);
+    });
+    s.append(table);
+    const b = this.btn(cup.done ? 'Awards' : 'Next race', '', next);
+    b.id = 'nextBtn';
+    s.append(b);
+  }
+
+  podium(cup: Cup, ratingFrom: number, ratingTo: number, again: () => void, home: () => void): void {
+    const s = this.screen();
+    const st = cup.standings(), rank = cup.playerRank();
+    s.append(h('div', 'trophy', rank === 1 ? '🏆' : rank <= 3 ? ['', '🥈', '🥉'][rank - 1] : '🏁'));
+    s.append(h('h2', 'big', rank <= 3 ? `${CUP.name}: ${rank}${ordinal(rank)} place!` : `You placed ${rank}${ordinal(rank)}`));
+    const pod = h('div', 'podium');
+    for (const i of [1, 0, 2]) {
+      const r = st[i];
+      const step = h('div', `step s${i + 1}`);
+      step.innerHTML = `<img src="${portrait(r.id)}" alt=""><div class="big" style="font-size:20px">${charById(r.id).name}${r.id === cup.player ? ' (you)' : ''}</div><div class="blk big">${i + 1}</div>`;
+      pod.append(step);
+    }
+    s.append(pod);
+    const d = ratingTo - ratingFrom;
+    s.append(h('div', 'sub', `Rating ${ratingFrom} → <b>${ratingTo}</b> (${d >= 0 ? '+' : ''}${d})`));
+    const row = h('div', 'row');
+    row.append(this.btn('Race again', '', again), this.btn('Title', 'alt', home));
+    s.append(row);
+  }
+
+  pause(resume: () => void, restart: () => void, quit: () => void): void {
+    const s = this.screen();
+    s.append(h('h2', 'big', 'Paused'));
+    const r = this.btn('Resume', '', resume); r.id = 'resumeBtn';
+    s.append(r, this.btn('Restart race', 'alt', restart), this.btn('Quit cup', 'alt', quit));
   }
 }

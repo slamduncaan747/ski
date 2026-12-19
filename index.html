@@ -3,129 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#1b2440" />
-  <meta name="description" content="Alpine Apex: a toon-shaded 3D skiing game. Power-up races, rivals and a yeti, avalanches, slalom gates and tricks across seven mountains, plus a level editor." />
+  <meta name="theme-color" content="#14204a" />
   <title>Alpine Apex</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎿</text></svg>" />
 </head>
 <body>
   <div id="game"></div>
-  <div id="vig"></div>
-  <div id="danger"></div>
-  <div id="speedLines"></div>
-  <div id="flowGlow"></div>
-  <div id="flash"></div>
-  <div id="fade"></div>
-  <div id="banner"></div>
-  <div id="fps" class="hidden"></div>
-
-  <div id="hud" class="hidden">
-    <div id="hudTL">
-      <div class="chip" id="evChip"><span id="evName"></span></div>
-      <div class="chip big" id="metricChip"><span id="metricIco"></span><span id="metric">0</span></div>
-      <div class="chip hidden" id="coinChip"><span>🪙</span><span id="coinN">0</span></div>
-      <ol id="standings" class="hidden"></ol>
-    </div>
-    <div id="hudTR">
-      <div id="timerBox"><div id="timer">0:00.0</div><div id="target"></div><div id="split" class="hidden"></div><div id="alt" class="hidden"></div></div>
-      <button class="chip" id="pauseBtn" aria-label="Pause">❚❚</button>
-    </div>
-    <button id="itemBtn" class="hidden" aria-label="Use power-up"><span id="itemIco"></span><b id="itemN"></b><small id="itemTip">SWIPE ↑</small></button>
-    <div id="combo" class="hidden">
-      <div id="comboTop"><span id="comboPts">0</span><span id="comboMult">× 1</span></div>
-      <div id="comboList"></div>
-      <div id="comboBarW"><div id="comboBar"></div></div>
-    </div>
-    <div id="airInfo" class="hidden">
-      <svg id="landRing" viewBox="0 0 120 120" aria-hidden="true"><circle class="trk" cx="60" cy="60" r="52" /><circle id="landArc" cx="60" cy="60" r="52" /></svg>
-      <div id="airTxt"><div id="airSpin"></div><div id="airMult"></div><div id="airWarn">LET GO!</div></div>
-    </div>
-    <div id="callout"></div>
-    <div id="zoneTag" class="hidden"></div>
-    <div id="place" class="hidden"><b id="placeN">1</b><sup id="placeS">st</sup><small id="placeOf">/6</small></div>
-    <div id="coach" class="hidden"></div>
-    <div id="meter" class="chip hidden"><span id="meterLabel">LANDING</span><div id="meterBar"><div id="needle"></div></div></div>
-    <div id="hudBL">
-      <div class="chip" id="speedChip"><div id="speed">0<small>km/h</small></div></div>
-      <div class="chip hidden" id="surfChip"></div>
-      <div id="flowW"><div id="flowLabel">FLOW</div><div id="flowBar"><div id="flowFill"></div></div></div>
-    </div>
-    <div id="progress"><div id="progTrack"></div></div>
-    <div id="prompt" class="chip hidden"></div>
-    <div id="touch">
-      <div class="tcol left"><button data-btn="brake">BRAKE</button><button data-btn="tuck">TUCK</button></div>
-      <div class="tcol right"><button data-btn="grab">GRAB</button><button data-btn="jump" class="big">JUMP</button></div>
-      <div class="ttop"><button data-btn="reset">↺</button></div>
-      <div id="holdHint" class="hidden">
-        <div class="half"><b>HOLD</b><span>carve left</span></div>
-        <div class="mid">Let go: <b>straight</b> &amp; tucked · hold <b>both</b>, lift one to <b>jump</b><br />Air: press a side to <b>spin</b>, both to <b>flip</b> · swipe up: <b>item</b></div>
-        <div class="half"><b>HOLD</b><span>carve right</span></div>
-      </div>
-      <div id="ripples"></div>
-    </div>
-  </div>
-
-  <div id="title" class="screen">
-    <main>
-      <h1>ALPINE<br /><em>APEX</em></h1>
-      <div class="choices">
-        <button id="tPlay" class="primary">PLAY <small id="tPlaySub">CAREER</small><b>»</b></button>
-        <button id="tFree">FREE RIDE <b>»</b></button>
-        <div class="row2"><button id="tGear">GEAR</button><button id="tSettings">SETTINGS</button></div>
-        <button id="tControls" class="ghost">How to play</button>
-        <button id="tAdmin" class="ghost">⚙ Admin &amp; level editor</button>
-      </div>
-      <div id="tStats"></div>
-    </main>
-  </div>
-
-  <div id="map" class="screen hidden">
-    <header class="mapHead">
-      <button class="btn back" data-back>‹ Back</button>
-      <h2 id="mapTitle">The Mountain</h2>
-      <div class="wallet"><span id="mapStars">0★</span><span id="mapCoins">0🪙</span></div>
-    </header>
-    <div id="mapBody"></div>
-  </div>
-
-  <div id="editor" class="screen hidden">
-    <header class="edHead">
-      <button class="btn small" id="edBack" aria-label="Back">‹</button>
-      <button id="edName"></button>
-      <button class="btn small" id="edUndo" aria-label="Undo">↶</button>
-      <button class="btn small" id="edSave">Saved</button>
-      <button class="btn small primary" id="edTest">▶ Test</button>
-    </header>
-    <div id="edStage">
-      <canvas id="edCanvas"></canvas>
-      <div id="edZoom"><button data-zoom="1" aria-label="Zoom in">+</button><button data-zoom="-1" aria-label="Zoom out">−</button></div>
-      <div id="edHint"></div>
-      <div id="edToast"></div>
-    </div>
-    <div id="edSheet" class="hidden"></div>
-    <nav id="edTools"></nav>
-    <div id="edPanel" class="hidden"><div class="edCard"><h3 id="edPTitle"></h3><div id="edPBody"></div><div id="edPFoot"></div></div></div>
-  </div>
-
-  <dialog id="panel"><h2 id="panelTitle">Paused</h2><div id="panelBody"></div><div id="panelFoot"><button id="panelBack" class="btn wide">Back</button></div></dialog>
-
-  <div id="results" class="screen hidden">
-    <div class="card">
-      <div id="resEvent"></div>
-      <h2 id="resHead"></h2>
-      <div id="resDetail"></div>
-      <div id="resStars"></div>
-      <div id="resRows"></div>
-      <div id="resButtons">
-        <button class="btn" id="resMap">Map</button>
-        <button class="btn primary" id="resRetry">Retry <kbd>R</kbd></button>
-        <button class="btn" id="resNext">Next ›</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="loading" class="screen"><div>Building the mountain…</div></div>
-  <noscript>Alpine Apex needs JavaScript and WebGL.</noscript>
-  <script type="module" src="./src/main.ts"></script>
+  <div id="ui"></div>
+  <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

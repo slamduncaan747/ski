@@ -1,5 +1,6 @@
-// End-to-end smoke test: serve the production build, boot the game in headless Chromium, play the
-// first event on autopilot and check the career flow (title → run → results → map) without errors.
+// End-to-end smoke test: serve the production build, boot the game in headless Chromium and play
+// title → class → racer → track card → race (on autopilot, dropped near the finish) → results →
+// standings → the next track card, failing on any page error.
 //   npm run build && npm run e2e
 // Needs Playwright with Chromium (`npm i -D playwright && npx playwright install chromium`).
 import { createRequire } from 'node:module';
@@ -16,7 +17,7 @@ try { ({ chromium } = require('playwright')); } catch {
 const OUT = new URL('./out/', import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
 const server = await preview({ preview: { port: 4173, strictPort: true }, logLevel: 'warn' });
-const url = 'http://localhost:4173/#debug';
+const url = 'http://localhost:4173/#autoplay&fixed&s=2560';
 const executablePath = process.env.CHROMIUM_PATH || undefined;
 const browser = await chromium.launch({ executablePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -31,76 +32,55 @@ const step = async (name, fn) => {
   catch (e) { failed = true; console.error(`✗ ${name}: ${e.message}`); await page.screenshot({ path: OUT + 'failure.png' }).catch(() => {}); throw e; }
 };
 const shot = name => page.screenshot({ path: OUT + name + '.png' });
+const mode = () => page.evaluate(() => window.__game?.mode);
 
 try {
-  await step('boots to the title screen', async () => {
+  await step('boots to the title over a live race', async () => {
     await page.goto(url);
-    await page.waitForFunction(() => window.__app?.mode === 'menu', null, { timeout: 60000 });
-    await page.waitForSelector('#title:not(.hidden)');
+    await page.waitForSelector('#playBtn', { timeout: 60000 });
     await page.waitForTimeout(1500);
+    if (await mode() !== 'title') throw new Error('not on the title');
     await shot('1-title');
   });
-  await step('starts the lesson and plays it on autopilot', async () => {
-    await page.evaluate(() => { window.__app.autopilotOn = true; window.__app.timeScale = 4; });
-    await page.click('#tPlay');
-    await page.waitForFunction(() => window.__app.mode === 'play', null, { timeout: 30000 });
-    await page.waitForSelector('#hud:not(.hidden)');
-    await page.waitForFunction(() => window.__app.run?.state === 'running', null, { timeout: 30000 });
-    await page.waitForTimeout(3000);
-    await shot('2-run');
+  await step('picks a class and a racer', async () => {
+    await page.click('#playBtn');
+    await page.click('[data-cls="blue"]');
+    await page.click('[data-char="rex"]');
+    await shot('2-racers');
+    await page.click('#startCup');
   });
-  await step('finishes and shows results', async () => {
-    await page.waitForFunction(() => window.__app.mode === 'results', null, { timeout: 300000 });
-    await page.waitForTimeout(1500);
-    await shot('3-results');
-    const stars = await page.evaluate(() => Object.values(window.__app.save.stars).reduce((a, b) => a + b, 0));
-    if (stars < 1) throw new Error('no stars awarded');
-    const saved = await page.evaluate(() => localStorage.getItem('alpine-apex-v2'));
-    if (!saved?.includes('bunny-tutorial')) throw new Error('progress was not saved');
+  await step('builds the first track behind its card', async () => {
+    await page.waitForSelector('#raceBtn:not([disabled])', { timeout: 60000 });
+    await shot('3-track-card');
+    await page.click('#raceBtn');
+    await page.waitForFunction(() => window.__game.mode === 'race', null, { timeout: 10000 });
+    await page.waitForSelector('#hud #place');
   });
-  await step('returns to the map', async () => {
-    await page.click('#resMap');
-    await page.waitForSelector('#map:not(.hidden)');
-    const cards = await page.locator('.course:not(.cup)').count();
-    if (cards !== 15) throw new Error(`expected 15 courses, saw ${cards}`);
-    if (await page.locator('.course.cup').count() !== 2) throw new Error('expected two cup cards');
-    // The Star Cup and its mountains wait for the Frost Cup.
-    if (await page.locator('.course.cup.locked').count() !== 1) throw new Error('expected the Star Cup to be locked');
-    // The cup's four mountains are open from the start; the lesson's star opens no more yet.
-    const open = await page.locator('.course:not(.locked):not(.cup)').count();
-    if (open < 5) throw new Error(`expected the lesson and the cup mountains open, ${open} course(s) open`);
-    await shot('4-map');
+  await step('races to the finish and shows results', async () => {
+    await page.waitForTimeout(2000);
+    await shot('4-race');
+    await page.waitForSelector('#nextBtn', { timeout: 300000 });
+    await shot('5-results');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('alpine-apex-kart-v1') ?? '{}'));
+    if (!saved.tutorialSeen || saved.char !== 'rex' || saved.cls !== 'blue') throw new Error('save not written: ' + JSON.stringify(saved));
   });
-  await step('races the first cup race and scores it', async () => {
-    await page.evaluate(() => { window.__app.autopilotOn = true; window.__app.timeScale = 8; });
-    await page.click('.course.cup:not(.locked) .cupGo');
-    await page.waitForFunction(() => window.__app.mode === 'play' && !!window.__app.cup, null, { timeout: 30000 });
-    const field = await page.evaluate(() => window.__app.run.racers.map(r => r.skier.stats.speed));
-    if (field.length !== 6 || new Set(field).size !== 1) throw new Error(`expected six racers on the same skis, got ${field}`);
-    await page.waitForFunction(() => window.__app.mode === 'results', null, { timeout: 300000 });
-    await page.waitForTimeout(1200);
-    await shot('4b-cup-results');
-    if (await page.locator('#resRows .cupTable .r').count() !== 7) throw new Error('cup table missing');
-    if (!(await page.isVisible('#resNext')) || await page.isVisible('#resRetry')) throw new Error('cup results should offer Next race, not Retry');
-    await page.click('#resMap');
-    await page.waitForSelector('#map:not(.hidden)');
-    if (await page.evaluate(() => !!window.__app.cup)) throw new Error('quitting should end the cup');
-    await page.evaluate(() => { window.__app.timeScale = 1; });
+  await step('standings, then the second track card', async () => {
+    await page.click('#nextBtn');
+    await page.waitForTimeout(400);
+    await shot('6-standings');
+    await page.click('#nextBtn');
+    await page.waitForSelector('#raceBtn:not([disabled])', { timeout: 60000 });
+    const n = await page.evaluate(() => window.__game.cup.race);
+    if (n !== 1) throw new Error('cup did not advance');
+    await shot('7-next-card');
   });
-  await step('pauses and resumes a run', async () => {
-    await page.evaluate(() => { window.__app.autopilotOn = false; window.__app.timeScale = 1; window.__app.play('bunny', null); });
-    await page.waitForFunction(() => window.__app.mode === 'play', null, { timeout: 30000 });
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => window.__app.mode === 'paused');
-    await page.waitForSelector('#panel[open]');
-    await shot('5-pause');
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => window.__app.mode === 'play');
-  });
-  await step('no console errors', async () => { if (errors.length) throw new Error(errors.join('\n')); });
-} catch { /* reported above */ } finally {
+  if (errors.length) throw new Error('page errors:\n' + errors.join('\n'));
+} catch {
+  failed = true;
+  if (errors.length) console.error(errors.join('\n'));
+} finally {
   await browser.close();
-  await server.close();
+  await new Promise(r => server.httpServer.close(r));
 }
-console.log(failed ? 'E2E FAILED' : 'E2E passed', `· screenshots in ${OUT}`);
+console.log(failed ? 'E2E FAILED' : 'E2E PASSED', '— screenshots in e2e/out/');
 process.exit(failed ? 1 : 0);

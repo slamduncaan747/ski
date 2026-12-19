@@ -2,7 +2,7 @@
   "name": "alpine-apex",
   "private": true,
   "version": "1.0.0",
-  "description": "A toon-shaded 3D skiing game: races, rivals, slalom, slopestyle, avalanche escapes and a yeti.",
+  "description": "Alpine Apex: kart racing on skis. Four twisty Mario Kart-style tracks, items, carve turbos and a Blender-made world.",
   "type": "module",
   "scripts": {
     "dev": "vite",
