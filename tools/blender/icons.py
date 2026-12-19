@@ -25,7 +25,7 @@ CHARS = [
 ]
 
 clear_scene()
-bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, 'src', 'assets', 'models', 'assets.glb'))
+bpy.ops.import_scene.gltf(filepath=os.path.join(ROOT, 'src', 'assets', 'models', 'assets.json'))
 objs = {o.name: o for o in bpy.data.objects}
 sc = bpy.context.scene
 

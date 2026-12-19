@@ -62,7 +62,7 @@ src/
               skierView.ts (procedurally posed rig), camera.ts, sky.ts, fx.ts, themes.ts, assets.ts
   ui/         hud.ts, menus.ts, trackMap.ts, styles.css
   audio/      audio.ts (procedural sound and music, no audio files)
-tools/blender/  kit.py, assets.py (every 3D model → src/assets/models/assets.glb),
+tools/blender/  kit.py, assets.py (every 3D model → src/assets/models/assets.json, glTF),
                 icons.py (portraits and item icons → src/assets/icons/*.webp)
 ```
 

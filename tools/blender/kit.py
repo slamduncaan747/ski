@@ -232,6 +232,32 @@ def clear_scene():
 
 
 def export_glb(path):
-    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True, export_yup=True,
+    """Export the scene as glTF. A path ending in .json gets plain glTF JSON with the binary buffer
+    embedded as base64 (served anywhere that serves JSON); anything else gets a .glb."""
+    import os, tempfile
+    glb = path if not path.endswith('.json') else os.path.join(tempfile.gettempdir(), 'assets_export.glb')
+    bpy.ops.export_scene.gltf(filepath=glb, export_format='GLB', export_apply=True, export_yup=True,
                               export_materials='EXPORT', export_cameras=False, export_lights=False,
                               export_texcoords=False, export_normals=True, use_visible=False)
+    if glb != path:
+        glb_to_json(glb, path)
+
+
+def glb_to_json(glb, out):
+    """Unpack a .glb into one glTF JSON file whose buffer is a base64 data URI."""
+    import base64, json, struct
+    data = open(glb, 'rb').read()
+    magic, _ver, _len = struct.unpack_from('<4sII', data, 0)
+    assert magic == b'glTF', 'not a glb'
+    off, doc, binc = 12, None, b''
+    while off < len(data):
+        clen, ctype = struct.unpack_from('<II', data, off)
+        chunk = data[off + 8: off + 8 + clen]
+        if ctype == 0x4E4F534A:
+            doc = json.loads(chunk.decode('utf-8'))
+        elif ctype == 0x004E4942:
+            binc = chunk
+        off += 8 + clen
+    doc['buffers'] = [{'byteLength': len(binc), 'uri': 'data:application/octet-stream;base64,' + base64.b64encode(binc).decode('ascii')}]
+    with open(out, 'w') as f:
+        json.dump(doc, f, separators=(',', ':'))

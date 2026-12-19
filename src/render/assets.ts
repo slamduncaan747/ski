@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import assetsUrl from '../assets/models/assets.glb?url';
+import assetsUrl from '../assets/models/assets.json?url';
 
 /** One prop model, merged for instancing: lit part, optional glowing part, and its size. */
 export interface Model {
@@ -59,6 +59,6 @@ export async function loadLibrary(): Promise<Library> {
     else if (root.name.startsWith('hat_')) hats.set(root.name.slice(4), root);
     else models.set(root.name, mergeAsset(root));
   }
-  if (!skier) throw new Error('assets.glb has no skier');
+  if (!skier) throw new Error('assets.json has no skier');
   return { models, skier, hats, get: (n: string) => models.get(n) ?? EMPTY };
 }

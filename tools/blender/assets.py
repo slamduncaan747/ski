@@ -1,4 +1,4 @@
-"""Builds every 3D model in the game and exports them to src/assets/models/assets.glb.
+"""Builds every 3D model in the game and exports them to src/assets/models/assets.json (glTF JSON).
 
     blender -b --factory-startup -P tools/blender/assets.py [-- --preview out.png]
 
@@ -700,7 +700,7 @@ def skier():
 skier()
 
 # ---------------------------------------------------------------- export (+ optional preview sheet)
-out = os.path.join(ROOT, 'src', 'assets', 'models', 'assets.glb')
+out = os.path.join(ROOT, 'src', 'assets', 'models', 'assets.json')
 export_glb(out)
 print('EXPORTED', out, len(assets), 'assets')
 
